@@ -991,7 +991,8 @@ export class ExpeditionView {
     if (Math.hypot(cx - this.cam.x, cy - this.cam.y) > 1200) this.cam = { x: cx, y: cy };
     this.cam.x += (cx - this.cam.x) * Math.min(1, dt * 3);
     this.cam.y += (cy - this.cam.y) * Math.min(1, dt * 3);
-    const scale = Math.max(1, Math.min(1.6, this.app.screen.height / 560));
+    const { width: sw, height: sh } = this.app.screen;
+    const scale = sw < 760 ? Math.max(0.6, Math.min(1, sh / 560, sw / 560)) : Math.max(1, Math.min(1.6, sh / 560));
     this.world.scale.set(scale);
     this.world.position.set(this.app.screen.width / 2 - this.cam.x * scale, this.app.screen.height / 2 - this.cam.y * scale);
 

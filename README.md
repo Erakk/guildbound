@@ -327,6 +327,14 @@ The party turns back later while underground, and climbs back up the stairs on t
 - **The smithies forge to order:** the Weaponsmith (weapons, tomes, quivers) and the Armorer (armor, robes, shields) no longer sell off the shelf. Pick a piece and press Forge: the gold and materials are paid up front, the piece is at the anvil for 45 seconds (iron), 3 minutes (steel) or 8 minutes (mithril), and then it goes to the backpack with a toast. Each smithy works on one piece at a time; the window shows the piece at the anvil with a countdown bar (plus "Finish now (test)"). The Market still sells jewelry off the shelf.
 - Code: `startForge`, `tickForge`, `forgeJob` and `FORGE_SEC` in `core/town.ts`, the `forge` field on the save; the drop odds are `RARE_ITEMS`, `HOARD_ITEM`, `ORNATE_ITEM` and `SECRET_ITEM` in `sim/expedition.ts`.
 
+**Playable on phones:** narrower than 760 px (or a phone held sideways), the game switches to a phone layout (the `@media` block at the end of `style.css`):
+
+- **Tabs at the bottom**, thumb-sized, with short names (Town, Guild); the top strip keeps the clock, gold, materials and trips under way, scrolling sideways when there are many.
+- **The town** keeps its height and pans sideways under a finger, starting at the square; a building's panel slides up from the bottom.
+- **Screens fold:** cards two to a row, party slots three to a row, the pack's five cards in two rows, lists and grids in one column, room tabs scrolling sideways. The hero window puts the card above its text; an item's card opens as a sheet at the bottom with its Put on button.
+- **The Watch screen:** the trip and party panels start folded (tap "More" for the road ahead or the chronicle), spells and the hint sit along the bottom, a discovery's choices open as a compact sheet, and the camera zooms out a little so more of the trail fits.
+- **Touch:** the map pans the browser's own way (smooth, with momentum); hints say "tap" instead of "drag" on touch screens (`TOUCH` in `ui/dom.ts`), and hover effects don't stick after a tap. Everything that was drag-and-drop also works by tapping: the hero window's party buttons and the item card's Put on.
+
 **Field stones near town:** in the first ring only the Watchtower ruins give stone, and Town Hall 2 needs 25. Now every trip to a first-ring area whose land gives no stone (Greenhollow, the Old Mill, Brackenwood, Saltshore, Reedwater) brings home 2 + tier stone from tumbled field walls along the road (3 to 4 a trip), so the town keeps growing; hills, ruins and mountains still give far more (12-16 a trip). `FIELD_STONE` and `FIELD_STONE_RING` in `sim/expedition.ts`.
 
 **New card art (phase 3r):** every card is redrawn in the style of the final card design (Brannoc's card in the concept canvas).

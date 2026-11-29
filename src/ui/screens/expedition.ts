@@ -9,7 +9,7 @@ import { PARTY_NAMES } from '../../core/state';
 import { ExpeditionView } from '../../render/expeditionView';
 import { DISCOVERY_BY_ID, LEANS } from '../../core/data/discoveries';
 import type { App, Screen } from '../app';
-import { fmtTime, h } from '../dom';
+import { fmtTime, h, TOUCH } from '../dom';
 import { roadAhead } from '../../core/sim/encounters';
 import { unlocked } from '../../core/unlocks';
 
@@ -100,6 +100,15 @@ export function expeditionScreen(app: App): Screen {
   const tr = h('div.hud.tr.col', { style: { gap: '8px' } }, h('div.section-title', { style: { margin: '0' } }, who.toUpperCase()), hpGrid,
     h('button.btn.small', { onclick: () => game.recall(), title: 'Bring the party home now' }, 'Recall Horn'),
     h('div.section-title', { style: { margin: '6px 0 0' } }, 'CHRONICLE'), chronicle);
+  // Phones: the panels start folded (CSS shows the first few lines); "More" opens the rest.
+  for (const [panel, label] of [[tl, 'trip'], [tr, 'chronicle']] as const) {
+    const more = h('button.hud-more', { onclick: (e: Event) => {
+      e.stopPropagation();
+      panel.classList.toggle('open');
+      more.textContent = panel.classList.contains('open') ? 'Less' : `More: ${label}`;
+    } }, `More: ${label}`);
+    panel.append(more);
+  }
 
   const manaBar = h('i', { style: { background: '#6e9ee0' } });
   const manaTxt = h('span');
@@ -123,9 +132,9 @@ export function expeditionScreen(app: App): Screen {
     ...spellBtns.map((x) => x.b),
     spellBtns.length
       ? h('div.col', { style: { gap: '4px', fontSize: '13px', minWidth: '150px' } }, h('span', { style: { color: '#9ec3f0', fontWeight: '700' } }, manaTxt), h('div.bar', { style: { background: '#2b2f44' } }, manaBar),
-          h('span.dim', 'Click discoveries by the trail'))
-      : h('div.col', { style: { gap: '4px', fontSize: '13px', maxWidth: '230px' } }, h('b', 'Click discoveries by the trail'),
-          h('span.dim', 'Click a discovery by the trail to decide what the party does there.')),
+          h('span.dim', TOUCH ? 'Tap discoveries by the trail' : 'Click discoveries by the trail'))
+      : h('div.col', { style: { gap: '4px', fontSize: '13px', maxWidth: '230px' } }, h('b', TOUCH ? 'Tap discoveries by the trail' : 'Click discoveries by the trail'),
+          h('span.dim', TOUCH ? 'Tap a discovery by the trail to decide what the party does there.' : 'Click a discovery by the trail to decide what the party does there.')),
   );
 
   // With several trips under way: switch which one to watch.

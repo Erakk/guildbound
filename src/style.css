@@ -739,3 +739,146 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
 .forge-job { padding: 8px 10px; border: 1px solid #6b5233; border-radius: 6px; background: rgba(40, 28, 16, 0.5); font-size: 14px; }
 .forge-bar { height: 8px; margin-top: 6px; border-radius: 4px; background: #2a1d10; overflow: hidden; }
 .forge-bar > div { height: 100%; background: linear-gradient(90deg, #c8742a, #f0b45a); transition: width 0.9s linear; }
+
+/* ==================================================================================================
+   Phones and small tablets (portrait): the tab bar moves to the bottom, resources get their own strip,
+   side panels become bottom sheets, and grids fold to one or two columns.
+   ================================================================================================== */
+#app { height: 100dvh; }
+.phone-only { display: none; }
+.hud-more { display: none; }
+@media (hover: none) {
+  .card:hover { transform: none; }
+  .bp-cell:hover:not(.empty), .bp-slot:hover { filter: none; }
+}
+@media (max-width: 760px), (max-height: 520px) and (hover: none) {
+  :root { --nav-h: 58px; --pack-w: calc((100vw - 56px) / 3); }
+  .phone-only { display: initial; }
+  .desk-only { display: none !important; }
+  body { font-size: 15px; }
+  #app { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
+  h1 { font-size: 24px; }
+  h2 { font-size: 19px; }
+  h3 { font-size: 16px; }
+
+  /* Top: the guild's purse and the trips under way, scrolling sideways when there are many. */
+  .topbar { height: auto; min-height: 44px; padding: 4px 8px; gap: 6px; }
+  .topbar .brand { display: flex; font-size: 0; margin: 0; letter-spacing: 0; gap: 0; }
+  .res { margin-left: 0; flex: 1; min-width: 0; overflow-x: auto; gap: 6px; font-size: 13px; padding: 2px 0; scrollbar-width: none; }
+  .res::-webkit-scrollbar { display: none; }
+  .res .item { padding: 3px 8px; white-space: nowrap; flex: none; }
+  .res .item.mat { padding: 3px 8px 3px 0; }
+  .res .lbl { display: none; }
+  .exp-chip { padding: 5px 9px; font-size: 12.5px; flex: none; }
+
+  /* Bottom: the tabs, thumb-sized. */
+  .nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; height: calc(var(--nav-h) + env(safe-area-inset-bottom));
+    padding: 2px 4px env(safe-area-inset-bottom); gap: 0; justify-content: space-around; overflow-x: auto; scrollbar-width: none;
+    background: var(--noise), linear-gradient(#4b3523, #2b1e14); box-shadow: 0 -2px 0 #c9a24a, 0 -8px 18px rgba(0, 0, 0, 0.45);
+  }
+  .nav::-webkit-scrollbar { display: none; }
+  .medal { width: 40px; min-width: 40px; height: 54px; flex: 1 0 40px; }
+  .medal-ico { width: 30px; height: 30px; }
+  .medal-ico svg { width: 17px; height: 17px; }
+  .medal-lbl { font-size: 8.5px; letter-spacing: 0; }
+  .medal .badge { right: 2px; }
+
+  /* Screens and panels. */
+  .screen { padding: 12px 10px 24px; }
+  .row { gap: 10px; flex-wrap: wrap; }
+  .panel { padding: 12px 12px; }
+  .section-title { letter-spacing: 2px; }
+  .btn { padding: 0 14px; font-size: 14px; }
+  .modal-back { padding: 6px; align-items: flex-end; }
+  .modal { max-height: calc(100dvh - 12px); }
+  .toasts { left: 8px; right: 8px; bottom: calc(var(--nav-h) + 8px + env(safe-area-inset-bottom)); }
+  .toast { font-size: 13.5px; padding: 8px 12px; }
+  .guide { left: 6px; right: 6px; width: auto; bottom: calc(var(--nav-h) + 6px + env(safe-area-inset-bottom)); max-height: 46dvh; overflow: auto; }
+  .guide.folded { left: auto; }
+  .guide.on-watch { top: auto; width: auto; bottom: calc(var(--nav-h) + 6px); }
+  .screen.guide-pad { padding-bottom: 46dvh; }
+
+  /* A room in town: the way back and the room tabs, the tabs scrolling sideways. */
+  .place-bar { margin: -4px 0 14px; padding: 6px 8px; gap: 8px; flex-wrap: wrap; }
+  .pb-art { display: none; }
+  .pb-back { min-height: 34px; padding: 0 10px; font-size: 13px; }
+  .pb-place { font-size: 15px; }
+  .pb-rooms { margin-left: 0; width: 100%; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  button.pb-room { white-space: nowrap; flex: none; }
+
+  /* Cards: two to a row. */
+  .grid-cards { gap: 10px; justify-content: center; }
+  .grid-cards > .card.tcard, .grid-cards .card.tcard:not(.small) { --card-w: calc(50vw - 18px); }
+  .card.tcard.small { --card-w: 120px; }
+
+  /* Party: slots three to a row. */
+  .formation5 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
+  .slot5 { min-height: 0; padding: 14px 4px 8px; }
+  .slot5 .empty { min-height: 140px; }
+  .slot5 .card.small, .slot5 .card.tcard.small { --card-w: 100%; width: 100%; }
+  .slot5 .seg button { padding: 0 8px; min-height: 32px; font-size: 12px; }
+
+  /* Packs: the five cards deal into two rows. */
+  .reveal-row { flex-wrap: wrap; gap: 10px; }
+  .pack-stage { min-height: 0; gap: 16px; }
+  .pack-grid { grid-template-columns: 1fr; }
+
+  /* Lists and grids. */
+  .stat-tiles { grid-template-columns: repeat(2, 1fr); }
+  .spellslots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ach, .quest { flex-wrap: wrap; gap: 8px 12px; }
+  .ach .reward, .quest .reward { width: 100%; text-align: left; }
+  .emb-grid, .journal-grid, .prestige-grid, .region-list { grid-template-columns: 1fr; }
+  .deck-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .road { width: calc(100% - 20px); }
+  .worldmap { max-height: 58dvh; }
+  .map-zoom button { width: 38px; height: 38px; }
+
+  /* The town: the painted scene keeps its height and pans sideways under a finger. */
+  .town-stage { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .town-stage::-webkit-scrollbar { display: none; }
+  .town-stage svg { width: auto; height: 100%; aspect-ratio: 1600 / 860; max-width: none; }
+  .town-title { left: 8px; top: 8px; padding: 6px 10px 6px 8px; gap: 8px; }
+  .tt-crest { width: 26px; height: 30px; }
+  .tt-name { font-size: 17px; letter-spacing: 1px; }
+  .tt-stage { font-size: 11px; }
+  .town-builders { left: 8px; right: 8px; top: auto; bottom: 8px; transform: none; width: auto; font-size: 13px; padding: 8px 10px; }
+  .town-panel {
+    left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 78%; padding: 14px 14px 18px;
+    border-radius: 14px 14px 0 0; transform: translateY(calc(100% + 30px));
+  }
+  .town-panel.open { transform: none; }
+  .tp-art { width: 64px; height: 52px; }
+  .tp-art .bldg, .tp-art .bldg svg { height: 52px; }
+
+  /* Hero window and backpack. */
+  .row > .col.grow { flex-basis: 210px; }
+  .hero-top > .card.tcard { --card-w: min(230px, 64vw) !important; margin: 0 auto; }
+  .bp-body { flex-direction: column; align-items: stretch; }
+  .bp-doll { align-self: center; }
+  .bp-grid { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); max-height: 210px; }
+  .bp-pop { position: fixed !important; left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(var(--nav-h) + 8px) !important; width: auto; z-index: 70; }
+  .combat-tiles b { font-size: 15px; }
+
+  /* The Watch screen: compact panels over the trail; tap "More" for the rest. */
+  .hud { padding: 7px 9px; border-radius: 8px; font-size: 12.5px; }
+  .hud h3 { font-size: 14px; }
+  .hud.tl { left: 6px; top: 6px; width: calc(56% - 9px); max-height: calc(100% - 110px); overflow: auto; }
+  .hud.tr { right: 6px; top: 6px; width: calc(44% - 9px); max-height: calc(100% - 110px); overflow: auto; }
+  .hud.tl:not(.open) > :nth-child(n+7):not(.hud-more), .hud.tr:not(.open) > :nth-child(n+4):not(.hud-more) { display: none; }
+  .hud .hud-more { display: block; align-self: flex-start; background: none; border: 1px solid #6e5434; border-radius: 10px; color: var(--gold-bright); font: inherit; font-size: 11.5px; padding: 1px 9px; cursor: pointer; }
+  .hud .hp { grid-template-columns: 52px 1fr; gap: 4px 6px; font-size: 11.5px; }
+  .hud .chron { max-height: 140px; font-size: 12px; }
+  .hud .btn.small { min-height: 30px; font-size: 12px; padding: 0 8px; }
+  .hud.bc { left: 6px; right: 6px; bottom: 6px; transform: none; gap: 6px; flex-wrap: wrap; justify-content: center; padding: 6px; }
+  .hud.bc .col { min-width: 0 !important; max-width: none !important; flex: 1 1 140px; }
+  .spell { width: 46px; height: 46px; }
+  .hud.tc { top: auto; bottom: 74px; max-width: calc(100% - 12px); overflow-x: auto; }
+  .disc-card { left: 6px; right: 6px; top: auto; bottom: 74px; width: auto; max-height: 52%; overflow: auto; padding: 10px 12px; gap: 5px; font-size: 13px; }
+  .disc-card h3 { font-size: 15px; }
+  .disc-card .section-title { margin: 0; }
+  .disc-opt { padding: 6px 10px; }
+  .disc-opt b { font-size: 13px; }
+  .disc-opt span { font-size: 12px; }
+}

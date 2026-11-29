@@ -53,3 +53,6 @@ export function fmtTime(sec: number): string {
   if (s >= 3600) return `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
   return `${Math.floor(s / 60)}:${pad(s % 60)}`;
 }
+
+/** A touch screen (a phone or tablet): no mouse to point with, so hints say "tap" instead of "drag". */
+export const TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(hover: none)').matches;

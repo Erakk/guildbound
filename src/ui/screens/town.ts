@@ -236,8 +236,11 @@ export function townScreen(app: App): Screen {
     const k = JSON.stringify([v.levels, v.construction, v.night, v.season, v.hint, v.badges, home, selected]);
     if (!force && k === key) return;
     key = k;
+    const first = !stage.firstChild;
     stage.innerHTML = townSceneSvg(v);
     spawnWalkers(v);
+    // On a phone the scene is wider than the screen and pans sideways: start at the town square.
+    if (first) requestAnimationFrame(() => { stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2; });
     if (selected) stage.querySelector(`.place[data-place="${selected}"]`)?.classList.add('sel');
   };
 

@@ -213,7 +213,12 @@ export function mapScreen(app: App): Screen {
     });
     let drag: { x: number; y: number; left: number; top: number; moved: boolean } | null = null;
     let dragged = false;
-    wrap.addEventListener('pointerdown', (ev) => { const e = ev as PointerEvent; drag = { x: e.clientX, y: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop, moved: false }; dragged = false; });
+    wrap.addEventListener('pointerdown', (ev) => {
+      const e = ev as PointerEvent;
+      if (e.pointerType !== 'mouse') return;
+      drag = { x: e.clientX, y: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop, moved: false };
+      dragged = false;
+    });
     wrap.addEventListener('pointermove', (ev) => {
       const e = ev as PointerEvent;
       if (!drag) return;
@@ -226,6 +231,7 @@ export function mapScreen(app: App): Screen {
     const endDrag = () => { if (drag?.moved) dragged = true; drag = null; };
     wrap.addEventListener('pointerup', endDrag);
     wrap.addEventListener('pointerleave', endDrag);
+    wrap.addEventListener('pointercancel', endDrag);
     wrap.addEventListener('click', (e) => {
       if (dragged) { dragged = false; return; }
       const g = (e.target as Element).closest('.hex') as SVGGElement | null;

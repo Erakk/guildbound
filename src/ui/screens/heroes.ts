@@ -103,7 +103,7 @@ export function heroDetail(app: App, hero: HeroInstance, actions?: (close: () =>
   const render = () => {
     const st = stats(hero);
     const atMax = hero.stars >= maxStars(hero);
-    setChildren(box, h('div.row', { style: { gap: '24px', alignItems: 'flex-start' } },
+    setChildren(box, h('div.row.hero-top', { style: { gap: '24px', alignItems: 'flex-start' } },
       (() => { const c = heroCard(hero); c.style.setProperty('--card-w', '300px'); return c; })(),
       h('div.col.grow',
         h('div', h('h2', `${d.name} ${d.title}`), h('div.muted', `${d.rarity[0].toUpperCase() + d.rarity.slice(1)} ${TRIBE_NAMES[d.tribe]} ${CLASS_NAMES[d.heroClass]} · power ${power(hero)}, ${heroStrength(app.game.state, hero)} with gear`)),

@@ -202,7 +202,9 @@ export class App {
     const hint = step ? stepScreen(step, s) : undefined;
     const tab = (name: ScreenName, label: string, badge?: number | string) =>
       h(`button.medal${this.current === name ? '.active' : ''}${hint === name && this.current !== name ? '.hint' : ''}`, { onclick: () => this.go(name), title: label },
-        h('span.medal-ico', { html: NAV_ICON[name] }), h('span.medal-lbl', label), badge ? h('span.badge', String(badge)) : null);
+        h('span.medal-ico', { html: NAV_ICON[name] }),
+        h('span.medal-lbl', SHORT_LABEL[name] ? [h('span.desk-only', label), h('span.phone-only', SHORT_LABEL[name]!)] : label),
+        badge ? h('span.badge', String(badge)) : null);
     // One chip per trip under way, and one for parties that are back.
     const many = this.game.partiesUnlocked() > 1;
     const chips = s.expeditions.map((ex) => h('button.exp-chip', {
@@ -248,6 +250,9 @@ export class App {
 }
 
 const ROMAN = ['I', 'II', 'III'];
+
+/** Shorter tab names for the phone's bottom bar. */
+const SHORT_LABEL: Partial<Record<ScreenName, string>> = { town: 'Town', guild: 'Guild' };
 
 const BRAND_CREST = '<svg viewBox="0 0 40 46"><path d="M2 2H38V20C38 34 20 44 20 44C20 44 2 34 2 20Z" fill="#3D6178" stroke="#E2B84A" stroke-width="3"/><path d="M11 11L29 29M29 11L11 29" stroke="#F2E6CC" stroke-width="3.6" stroke-linecap="round"/><circle cx="20" cy="20" r="4" fill="#E2B84A" stroke="#2A1A10" stroke-width="1.4"/></svg>';
 

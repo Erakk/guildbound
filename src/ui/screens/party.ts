@@ -7,7 +7,7 @@ import { heroStrength } from '../../core/town';
 import type { Row, Tribe } from '../../core/types';
 import type { App, Screen } from '../app';
 import { heroCard } from '../card';
-import { h, setChildren } from '../dom';
+import { h, setChildren, TOUCH } from '../dom';
 import { heroDetail } from './heroes';
 import { unlocked as isOpen } from '../../core/unlocks';
 import type { HeroInstance } from '../../core/types';
@@ -165,7 +165,9 @@ export function partyScreen(app: App): Screen {
       unlocked > 1 || isOpen(s, 'parties') ? tabs : null,
       unlocked < MAX_PARTIES && isOpen(s, 'parties') ? h('p.dim', { style: { fontSize: '14px', margin: '-6px 0 0' } }, `Raise the Guild Hall to level ${PARTY_UNLOCK[unlocked]} to lead ${PARTY_NAMES[unlocked]} as well: two parties on two trips at once, or both together against a fortress.`) : null,
       trip ? h('div.panel', h('p', `${PARTY_NAMES[current]} is out at ${REGION_BY_ID[trip.regionId].name}${trip.parties.length > 1 ? `, together with ${trip.parties.filter((p) => p !== current).map((p) => PARTY_NAMES[p]).join(' and ')}` : ''}. You can change it when they are back.`)) : null,
-      h('p.muted', 'Drag heroes between the slots to swap them, from the bench into a slot, or back to the bench to take them out. Click a card to see everything about the hero. Front or back row, in any mix.'),
+      h('p.muted', TOUCH
+        ? 'Tap a hero on the bench to see them and add them to the party (or swap them in); the buttons under each slot take a hero out, make them Captain, or put them in the front or back row, in any mix.'
+        : 'Drag heroes between the slots to swap them, from the bench into a slot, or back to the bench to take them out. Click a card to see everything about the hero. Front or back row, in any mix.'),
       h('div.formation5', [0, 1, 2, 3, 4].map(slot)),
       h('h2', 'Bench'),
       dropTarget(h('div.bench-drop',

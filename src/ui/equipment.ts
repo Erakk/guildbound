@@ -7,7 +7,7 @@ import { heroCombat } from '../core/sim/expedition';
 import * as town from '../core/town';
 import type { GearSlot, HeroInstance, ItemDef, ItemInstance } from '../core/types';
 import type { App } from './app';
-import { h, setChildren, svgEl } from './dom';
+import { h, setChildren, svgEl, TOUCH } from './dom';
 
 const SLOT_LABEL: Record<GearSlot, string> = { main: 'Weapon', off: 'Off hand', armor: 'Armor', jewelry: 'Jewelry' };
 const TIER_NAME = ['', 'Iron tier', 'Steel tier', 'Mithril tier'];
@@ -242,7 +242,8 @@ export function equipmentPanel(app: App, hero: HeroInstance, rerender: () => voi
     );
     setChildren(hint, h('span.dim', away
       ? 'On an expedition: gear can be changed when they return.'
-      : 'Point at an item to see what it does; click it to keep its card open. Drag it onto a slot to put it on (or double-click it), and back into the bag to take it off.'));
+      : TOUCH ? 'Tap an item to see what it does, then Put on (or Take off) on its card.'
+        : 'Point at an item to see what it does; click it to keep its card open. Drag it onto a slot to put it on (or double-click it), and back into the bag to take it off.'));
     requestAnimationFrame(() => restorePop());
   };
 

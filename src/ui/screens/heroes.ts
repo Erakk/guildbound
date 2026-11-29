@@ -1,5 +1,6 @@
 import { CLASS_NAMES, CLASS_TEXT, HERO_BY_ID, PERSONALITY_TEXT, TRIBE_NAMES } from '../../core/data/heroes';
-import { ascendBlock, ascendCost, AWAKEN_COST, awakenBlock, canAscend, def, levelCap, MAX_AWAKENING, maxStars, power, signatureUnlocked, stats, xpToNext } from '../../core/heroes';
+import { ascendBlock, ascendCost, AWAKEN_COST, awakenBlock, canAscend, def, levelCap, MAX_AWAKENING, maxStars, power, signatureRank, stats, xpToNext } from '../../core/heroes';
+import { SIG_STARS, SIGNATURES, signatureEffect } from '../../core/data/traits';
 import type { GameState, Material } from '../../core/types';
 import { MATERIAL_NAMES } from '../../core/data/buildings';
 import type { HeroInstance, Rarity } from '../../core/types';
@@ -95,6 +96,21 @@ function combatPanel(app: App, hero: HeroInstance): HTMLElement {
     h('div.combat-tiles', tiles.map(([k, v, tip]) => h('div', { title: tip }, h('span', k), h('b', v)))));
 }
 
+/** The signature ability: its name, whether the hero has the stars for it, and what it does at their rank. */
+function signatureLine(hero: HeroInstance): HTMLElement {
+  const d = def(hero);
+  const sig = SIGNATURES[d.id];
+  const rank = signatureRank(hero);
+  const top = maxStars(hero);
+  const status = rank === 0 ? `unlocks at ${SIG_STARS[1]}★`
+    : rank === 1 ? (top >= SIG_STARS[2] ? `unlocked · stronger at ${SIG_STARS[2]}★` : 'unlocked')
+      : rank === 2 ? (top >= SIG_STARS[3] ? `upgraded · at its strongest at ${SIG_STARS[3]}★` : 'upgraded')
+        : 'at its strongest';
+  return h('div',
+    h('b', 'Signature: '), h('span', { style: { color: rank ? '#f1d27a' : '#a8977a' } }, `${d.signature} (${status})`),
+    sig ? h('div.muted', { style: { fontSize: '14px', marginTop: '2px' } }, `${sig.text} ${signatureEffect(sig, Math.max(1, rank))}${rank ? '' : ' Used in fights by the hero, without being told.'}`) : null);
+}
+
 export function heroDetail(app: App, hero: HeroInstance, actions?: (close: () => void) => (HTMLElement | null)[]) {
   app.game.tutorialFlag('heroOpened');
   const d = def(hero);
@@ -122,7 +138,7 @@ export function heroDetail(app: App, hero: HeroInstance, actions?: (close: () =>
           isScout(hero) ? h('span.muted', ' · Can scout new land.') : null),
         h('div', h('b', 'Personality: '), h('span', { style: { color: '#f1d27a' } }, d.personality[0].toUpperCase() + d.personality.slice(1).replace('hound', ' hound')), h('span.muted', ' · ' + PERSONALITY_TEXT[d.personality])),
         d.grudge || d.fond ? h('div.muted', d.grudge ? 'Hates ' + d.grudge.toLowerCase() + ': charges them first, hits them harder.' : '', d.grudge && d.fond ? ' ' : '', d.fond ? 'Fond of ' + HERO_BY_ID[d.fond].name + ': fights harder if they fall.' : '') : null,
-        h('div', h('b', 'Signature: '), h('span', { style: { color: signatureUnlocked(hero) ? '#f1d27a' : '#a8977a' } }, signatureUnlocked(hero) ? `${d.signature} (unlocked)` : `${d.signature} (unlocks at 3★)`)),
+        signatureLine(hero),
         ascendPanel(app, hero, render),
         atMax ? awakenPanel(app, hero, render) : null,
       )),

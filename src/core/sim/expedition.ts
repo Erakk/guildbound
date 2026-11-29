@@ -23,7 +23,9 @@ import { lairBeast } from '../scouting';
 import { DEEP_RING } from '../data/frontier';
 import { SPELL_BY_ID, spellPower } from '../data/spells';
 import { ENEMY_BY_ID, REGION_BY_ID, tierScale } from '../data/world';
-import { stats } from '../heroes';
+import { MARK_MULT, NEAR_RANGE, SIGNATURES, TIDE_BIOMES, TRAITS, TRAIT_DOT_SEC, TRAIT_HOT_SEC, type SignatureDef, type TraitMods } from '../data/traits';
+import { signatureRank, stats } from '../heroes';
+import { startFight, trySignature } from './signatures';
 import { Rng } from '../rng';
 import { deal, fullDeck, handSize } from '../deck';
 import { delveStep, delveWalk, pullLever, setupDelve, type Delve } from './delve';
@@ -152,6 +154,41 @@ export interface Unit {
   /** A mimic: the chest it was, whose loot it drops. */
   mimicChest?: number;
   stolen?: number;
+  // Traits and signatures (data/traits).
+  /** The hero's trait (an animal carries the part of its master's that is about it). */
+  trait?: TraitMods;
+  /** The hero's signature ability, once they have the stars for it, and its rank (1-3). */
+  sig?: SignatureDef;
+  sigRank?: number;
+  /** Tick the signature is ready again. */
+  sigReadyAt?: number;
+  /** A once-a-trip signature that has been used. */
+  sigSpent?: boolean;
+  /** Per fight: the first strike is still to come, and the first hit hasn't been dodged yet. */
+  openerReady?: boolean;
+  dodgeReady?: boolean;
+  /** Deathless: the one killing blow has been survived. */
+  deathlessUsed?: boolean;
+  /** Can't move or act until this tick. */
+  stunUntil?: number;
+  /** Poison or fire: damage every second until this tick, and whose it is (unit id). */
+  dotUntil?: number;
+  dotDps?: number;
+  dotBy?: number;
+  dotKind?: 'poison' | 'burn';
+  /** Mending: health every second until this tick. */
+  hotUntil?: number;
+  hotHps?: number;
+  /** Takes `guardMul` times the damage until this tick. */
+  guardUntil?: number;
+  guardMul?: number;
+  /** Marked: takes more damage from everyone until this tick. */
+  markUntil?: number;
+  /** An enemy made to attack one hero (unit id) until this tick. */
+  tauntUntil?: number;
+  tauntBy?: number;
+  /** An enemy fighting for the party until this tick. */
+  charmUntil?: number;
 }
 
 export interface EnemyGroup {
@@ -386,6 +423,20 @@ export interface Sim {
   stealth: boolean;
   /** The area's trouble on this trip: the groups that make it up, and where to draw it. */
   area: { kind: AreaKind; groups: number[]; site: Pt | null; cleared: boolean };
+  // Traits (data/traits): what the party's traits add up to on this trip.
+  /** Heroes whose trait shelters the others while they stand (Hymn, Shield wall, Rune-ward). */
+  wards: Unit[];
+  /** The hero who steps in front of the most hurt ally (Chivalry): unit id. */
+  guardian: number | null;
+  /** The hero who spots ambushes, traps and mimics (Keen eyes): unit id. */
+  spotter: number | null;
+  chestGold: number;
+  bigGold: number;
+  manaMult: number;
+  /** Nobody hesitates or flees, and low morale costs no damage (Dreamward, Legend). */
+  fearless: boolean;
+  /** Signatures used on this trip, by hero uid. */
+  casts: Record<string, number>;
 }
 
 export interface SimHero {
@@ -473,18 +524,29 @@ export function heroCombat(h: HeroInstance, worn: ItemDef[] = []) {
   const gearHp = items.reduce((a, i) => a + i.hp, 0);
   const gearSpeed = items.reduce((a, i) => a + (i.speed ?? 0), 0);
   const base = { maxHp: 50 + s.vigor * 7 + gearHp, def: s.vigor * 0.3 + s.resolve * 0.3 + gearDef, heal: 0, crit: 0.05, splash: 0, speed: 95 + gearSpeed };
-  switch (cls) {
-    case 'warrior': return { ...base, atk: s.might + s.finesse * 0.3 + weaponAtk, range: 46, attackRate: 1.1 };
-    case 'rogue': return { ...base, atk: s.finesse * 0.9 + s.might * 0.4 + weaponAtk, range: 44, attackRate: 0.85, crit: 0.2, speed: 110 + gearSpeed };
-    case 'ranger': return { ...base, atk: s.finesse + weaponAtk, range: 260, attackRate: 1.3, crit: 0.12 };
-    case 'mage': return { ...base, atk: s.arcana + weaponAtk, range: 230, attackRate: 1.7, splash: 60 };
-    case 'cleric': return { ...base, atk: s.arcana * 0.5 + weaponAtk * 0.5, heal: s.arcana * 1.1 + weaponAtk * 0.5, range: 210, attackRate: 1.5 };
-    case 'bard': return { ...base, atk: (s.finesse + s.arcana) * 0.4 + weaponAtk, range: 210, attackRate: 1.4 };
-    case 'paladin': return { ...base, atk: s.might * 0.8 + s.arcana * 0.2 + weaponAtk, heal: s.arcana * 0.7, range: 46, attackRate: 1.2 };
-    case 'beastmaster': return { ...base, atk: s.finesse * 0.8 + s.might * 0.3 + weaponAtk, range: 180, attackRate: 1.3, crit: 0.08 };
-    case 'necromancer': return { ...base, atk: s.arcana * 0.85 + weaponAtk, range: 220, attackRate: 1.6 };
-    case 'dragonslayer': return { ...base, atk: s.might * 1.05 + s.finesse * 0.3 + weaponAtk, range: 50, attackRate: 1.3, crit: 0.1 };
+  const byClass = () => {
+    switch (cls) {
+      case 'warrior': return { ...base, atk: s.might + s.finesse * 0.3 + weaponAtk, range: 46, attackRate: 1.1 };
+      case 'rogue': return { ...base, atk: s.finesse * 0.9 + s.might * 0.4 + weaponAtk, range: 44, attackRate: 0.85, crit: 0.2, speed: 110 + gearSpeed };
+      case 'ranger': return { ...base, atk: s.finesse + weaponAtk, range: 260, attackRate: 1.3, crit: 0.12 };
+      case 'mage': return { ...base, atk: s.arcana + weaponAtk, range: 230, attackRate: 1.7, splash: 60 };
+      case 'cleric': return { ...base, atk: s.arcana * 0.5 + weaponAtk * 0.5, heal: s.arcana * 1.1 + weaponAtk * 0.5, range: 210, attackRate: 1.5 };
+      case 'bard': return { ...base, atk: (s.finesse + s.arcana) * 0.4 + weaponAtk, range: 210, attackRate: 1.4 };
+      case 'paladin': return { ...base, atk: s.might * 0.8 + s.arcana * 0.2 + weaponAtk, heal: s.arcana * 0.7, range: 46, attackRate: 1.2 };
+      case 'beastmaster': return { ...base, atk: s.finesse * 0.8 + s.might * 0.3 + weaponAtk, range: 180, attackRate: 1.3, crit: 0.08 };
+      case 'necromancer': return { ...base, atk: s.arcana * 0.85 + weaponAtk, range: 220, attackRate: 1.6 };
+      case 'dragonslayer': return { ...base, atk: s.might * 1.05 + s.finesse * 0.3 + weaponAtk, range: 50, attackRate: 1.3, crit: 0.1 };
+    }
+  };
+  const c = byClass();
+  // The hero's trait, where it changes their own numbers (High ground, Steady hands...).
+  const tr = TRAITS[h.defId];
+  if (tr) {
+    c.atk *= tr.atk ?? 1;
+    c.heal *= tr.heal ?? 1;
+    c.range *= tr.range ?? 1;
   }
+  return c;
 }
 
 export function dist(a: Pt, b: Pt): number {
@@ -575,7 +637,8 @@ export function createSim(params: SimParams): Sim {
   const curiousCount = members.filter((d) => d.personality === 'curious').length;
   const capHero = params.party.find((p) => p && p.hero.uid === params.captain) ?? params.party.find((p) => !!p);
   const capMods = capHero ? captainStyle(capHero.hero.defId).mods : {};
-  const hoardCount = siege ? 0 : Math.min(4, 1 + (o.focus === 'treasure' ? 1 : 0) + (curiousCount >= 2 ? 1 : 0) + ((params.season ?? 'summer') === 'summer' ? 1 : 0) + (capMods.chests ?? 0));
+  const hoardCount = siege ? 0 : Math.min(4, 1 + (o.focus === 'treasure' ? 1 : 0) + (curiousCount >= 2 ? 1 : 0) + ((params.season ?? 'summer') === 'summer' ? 1 : 0) + (capMods.chests ?? 0)
+    + (members.some((d) => TRAITS[d.id]?.tideChest) && TIDE_BIOMES.includes(region.biome) ? 1 : 0));
   // Early enough on the trail that the party gets there before it has to turn for home.
   const slots = [0.12, 0.2, 0.32, 0.44, 0.56, 0.66].filter((x) => forkAt.every((fa) => Math.abs(fa - x) > 0.07));
   const nHoards = Math.min(hoardCount, slots.length);
@@ -627,6 +690,7 @@ export function createSim(params: SimParams): Sim {
     enemiesDefeated: 0, findsCollected: 0, chestCards: 0, shards: 0, legendary: null, materials: {}, items: [], chronicle: [], told: {},
     events: [], inputIndex: 0, inCombat: false, lowestHpPct: 100, roadMult: 1, stealth: false, safe: !!params.safe, pauseUntil: 0, holdBonus: 0, landmarks: [], hazards: [],
     time: params.time ?? 'day', season: params.season ?? 'summer', event: { kind: null, at: 0, happened: false }, stormUntil: 0, rescuers: [], feathers: [],
+    wards: [], guardian: null, spotter: null, chestGold: 1, bigGold: 1, manaMult: 1, fearless: false, casts: {},
     area: { kind: siege ? 'calm' : params.area ?? 'calm', groups: [], site: null, cleared: false },
   };
 
@@ -649,6 +713,8 @@ export function createSim(params: SimParams): Sim {
       kills: 0, gold: 0, xp: 0,
       defId: d.id, personality: d.personality, grudge: d.grudge, fondOf: d.fond, hesitate: 0, fleeing: 0,
       phoenix: p.items.some((i) => i.id === 'phoenix_feather'),
+      // The card's trait, and the signature ability once the hero has the stars for it.
+      trait: TRAITS[d.id], sig: signatureRank(h) > 0 ? SIGNATURES[d.id] : undefined, sigRank: signatureRank(h),
     });
   });
   const party = heroes(sim);
@@ -705,6 +771,24 @@ export function createSim(params: SimParams): Sim {
   // The Captain: pace, first strikes and an eye for glints.
   sim.roadMult *= sim.cap.road ?? 1;
   if (sim.cap.finds) sim.findInterval = [Math.round(sim.findInterval[0] / sim.cap.finds), Math.round(sim.findInterval[1] / sim.cap.finds)];
+  // Traits that reach past their owner: the whole party, or the trip itself.
+  for (const u of party) {
+    const t = u.trait;
+    if (!t) continue;
+    if (t.nightAtk && sim.time === 'night') u.atk *= t.nightAtk;
+    if (t.partyRate) for (const v of party) v.attackRate /= t.partyRate;
+    if (t.partyHeal) for (const v of party) v.heal *= t.partyHeal;
+    if (t.partyAtk) for (const v of party) v.atk *= t.partyAtk;
+    if (t.road) sim.roadMult *= t.road;
+    if (t.gold) sim.goldMult *= t.gold;
+    if (t.chestGold) sim.chestGold *= t.chestGold;
+    if (t.bigGold) sim.bigGold *= t.bigGold;
+    if (t.mana) sim.manaMult *= t.mana;
+    if (t.fearless) sim.fearless = true;
+    if (t.spot && sim.spotter === null) sim.spotter = u.id;
+    if (t.guardWeakest && sim.guardian === null) sim.guardian = u.id;
+    if (t.partyTaken || t.frontTaken || t.nearTaken) sim.wards.push(u);
+  }
 
   // Enemy groups spaced along the outward trail, never on a side path.
   // The three early skull regions are tougher than their tier says. (The Deep Marches' tier is danger enough.)
@@ -1000,27 +1084,31 @@ const PETS: Record<string, { label: string; hp: number; atk: number; rate: numbe
 function addPet(sim: Sim, owner: Unit, key: string) {
   const p = PETS[key];
   if (!p) return;
-  const atkBonus = owner.defId === 'tamra' ? 1.2 : 1;
+  // The Beastmaster's trait is about their animal: a harder bite, a thicker hide, a first charge.
+  const t = owner.trait ?? {};
+  const hp = owner.maxHp * p.hp * (t.petHp ?? 1);
   sim.units.push({
     id: sim.nextId++, side: 'hero', key: `${owner.key}:pet`, name: `${owner.name}'s ${p.label}`, sprite: key, role: 'beast', slot: -1,
     row: owner.row, fx: owner.fx - 18, fy: owner.fy + (owner.fy >= 0 ? 26 : -26),
     x: owner.x - 18, y: owner.y + 26, homeX: 0, homeY: 0,
-    hp: owner.maxHp * p.hp, maxHp: owner.maxHp * p.hp, atk: owner.atk * p.atk * atkBonus, def: owner.def * 0.8, heal: 0,
-    range: p.range, speed: p.speed, attackRate: p.rate, crit: 0.05, splash: 0, cd: 0, alive: true, targetId: null, group: -1, facing: 1,
+    hp, maxHp: hp, atk: owner.atk * p.atk * (t.petAtk ?? 1), def: owner.def * 0.8, heal: 0,
+    range: p.range, speed: p.speed, attackRate: p.rate, crit: t.petCrit ?? 0.05, splash: 0, cd: 0, alive: true, targetId: null, group: -1, facing: 1,
     kills: 0, gold: 0, xp: 0, hesitate: 0, fleeing: 0, pet: true, ownerId: owner.id,
+    trait: t.petOpener ? { opener: t.petOpener } : undefined,
   });
 }
 
 /** A Necromancer raises a fallen enemy to fight for the party for a while. */
 function raiseDead(sim: Sim, necro: Unit, corpse: Unit) {
-  const ttl = (necro.defId === 'ossian' ? 18 : 12) * TPS;
-  const atkMul = necro.defId === 'vanthe' ? 0.8 : 0.6;
+  const ttl = (necro.trait?.raiseTtl ?? 12) * TPS;
+  const atkMul = necro.trait?.raiseAtk ?? 0.6;
   sim.units.push({
     ...corpse,
     id: sim.nextId++, side: 'hero', name: `Raised ${corpse.name}`, slot: -1, row: 'front', fx: 0, fy: 0, group: -1,
     hp: corpse.maxHp * 0.6, maxHp: corpse.maxHp * 0.6, atk: corpse.atk * atkMul, heal: 0, alive: true, targetId: null, cd: 0,
     facing: 1, kills: 0, gold: 0, xp: 0, minion: true, ownerId: necro.id, expiresAt: sim.tick + ttl, family: undefined, big: false,
     hasteUntil: 0, rootUntil: 0, slowUntil: 0, rallyUntil: 0, wardUntil: 0, shield: 0,
+    stunUntil: 0, dotUntil: 0, hotUntil: 0, guardUntil: 0, markUntil: 0, tauntUntil: 0, charmUntil: 0,
   });
   necro.raiseReadyAt = sim.tick + 8 * TPS;
   if (!sim.told[`raise-${necro.id}`]) {
@@ -1386,13 +1474,71 @@ export function joinList(parts: string[]): string {
   return parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
 }
 
-export function damage(sim: Sim, from: Unit | null, to: Unit, raw: number, canCrit: boolean) {
-  let amt = raw * sim.rng.range(0.85, 1.15) * (30 / (30 + to.def));
+/** A kill counts for the party unless a monster made it (a brawl); a charmed monster's kills count. */
+function ours(sim: Sim, from: Unit | null): boolean {
+  return !from || from.side !== 'enemy' || (from.charmUntil ?? 0) > sim.tick;
+}
+
+/** What the target's trait, their allies' traits and passing effects take off (or add to) a blow. */
+function takenMult(sim: Sim, from: Unit | null, to: Unit): number {
+  let m = 1;
+  const t = to.trait;
+  if (t) {
+    if (t.taken) m *= t.taken;
+    if (t.takenLow && to.hp < to.maxHp * 0.5) m *= t.takenLow;
+    if (t.takenBig && from?.big) m *= t.takenBig;
+    if (t.takenFrom && from?.family && t.takenFrom.families.includes(from.family)) m *= t.takenFrom.mult;
+  }
+  if ((to.guardUntil ?? 0) > sim.tick) m *= to.guardMul ?? 1;
+  if ((to.markUntil ?? 0) > sim.tick) m *= MARK_MULT;
+  // Allies whose trait shelters the party, while they are on their feet.
+  if (to.side === 'hero' && !to.minion) {
+    for (const w of sim.wards) {
+      if (!w.alive) continue;
+      const wt = w.trait!;
+      if (wt.partyTaken) m *= wt.partyTaken;
+      if (wt.frontTaken && to.row === 'front' && !to.pet) m *= wt.frontTaken;
+      if (wt.nearTaken && w !== to && dist(w, to) < NEAR_RANGE) m *= wt.nearTaken;
+    }
+  }
+  return m;
+}
+
+/**
+ * One blow: armor, a critical hit, and everything the target's trait, their allies' traits and passing
+ * effects take off it. Returns the damage dealt (0 for a dodged blow).
+ */
+export function damage(sim: Sim, from: Unit | null, to: Unit, raw: number, canCrit: boolean, opts: { pierce?: number } = {}): number {
+  // Blink: the first hit of the fight goes through thin air.
+  if (to.trait?.dodgeFirst && to.dodgeReady && from) {
+    to.dodgeReady = false;
+    sim.events.push({ t: 'shout', id: to.id, text: 'Missed!' });
+    once(sim, `dodge-${to.id}`, `${to.name} was somewhere else when the first blow landed.`);
+    return 0;
+  }
+  const pierce = Math.max(opts.pierce ?? 0, from?.trait?.pierce ?? 0);
+  let amt = raw * sim.rng.range(0.85, 1.15) * (30 / (30 + to.def * (1 - pierce)));
   const crit = canCrit && from !== null && sim.rng.chance(from.crit);
   if (crit) amt *= 1.8;
-  if (to.defId === 'torvald') amt *= 0.9;
-  if (to.defId === 'bruni' && from?.big) amt *= 0.8;
-  amt = Math.max(1, amt);
+  amt = Math.max(1, amt * takenMult(sim, from, to));
+  // Chivalry: part of a blow on the most hurt ally lands on the knight instead.
+  const knight = sim.guardian !== null && to.side === 'hero' && from?.side === 'enemy' ? unitById(sim, sim.guardian) : undefined;
+  if (knight?.alive && knight !== to && to.hp < to.maxHp && !to.pet && !to.minion && !to.freed && !to.cart && dist(knight, to) < 260) {
+    const worst = liveHeroes(sim).reduce((a, b) => (a.hp / a.maxHp <= b.hp / b.maxHp ? a : b), to);
+    const share = worst === to ? Math.min(amt * (knight.trait?.guardWeakest ?? 0), knight.hp - 1) : 0;
+    if (share >= 1) {
+      amt -= share;
+      knight.hp -= share;
+      sim.events.push({ t: 'hit', x: knight.x, y: knight.y - 30, amount: Math.round(share), crit: false, onHero: true });
+      once(sim, `chivalry-${knight.id}`, `${knight.name} stepped in front of ${to.name} and took part of the blow.`, knight, 'On me!');
+    }
+  }
+  return wound(sim, from, to, amt, crit);
+}
+
+/** Takes health off a unit (shields first) and deals with what follows: thorns, a fall, loot. Returns the amount. */
+export function wound(sim: Sim, from: Unit | null, to: Unit, amount: number, crit = false): number {
+  let amt = amount;
   // Stoneskin soaks damage first.
   if (to.shield && to.shield > 0) {
     const soaked = Math.min(to.shield, amt);
@@ -1402,31 +1548,56 @@ export function damage(sim: Sim, from: Unit | null, to: Unit, raw: number, canCr
   to.hp -= amt;
   if (sim.safe && to.side === 'hero' && !to.pet && !to.minion) to.hp = Math.max(1, to.hp);
   sim.events.push({ t: 'hit', x: to.x, y: to.y - 30, amount: Math.round(amt), crit, onHero: to.side === 'hero' });
+  // Deathless: one killing blow per trip doesn't kill.
+  if (to.hp <= 0 && to.alive && to.trait?.deathless && !to.deathlessUsed) {
+    to.deathlessUsed = true;
+    to.hp = to.maxHp * 0.15;
+    sim.events.push({ t: 'shout', id: to.id, text: 'I still stand.' });
+    log(sim, `That blow should have finished ${to.name}. It didn't.`);
+  }
+  // Living furnace: whoever struck in melee is burned for it.
+  if (to.alive && to.hp > 0 && to.trait?.thorns && from && from.alive && from.side !== to.side && from.range <= 100 && !from.structure) {
+    wound(sim, to, from, Math.max(1, to.atk * to.trait.thorns * (30 / (30 + from.def))));
+  }
   if (to.hp <= 0 && to.alive) {
     to.alive = false;
     to.hp = 0;
     sim.events.push({ t: 'death', id: to.id, x: to.x, y: to.y, hero: to.side === 'hero' });
     if (to.side === 'enemy') {
       // (Monsters killed by other monsters, in a brawl, aren't the party's kills.)
-      if (from?.side !== 'enemy') {
+      const party = ours(sim, from);
+      if (party) {
         sim.enemiesDefeated += 1;
         sim.kills[to.key] = (sim.kills[to.key] ?? 0) + 1;
       }
-      // Necromancers nearby may raise the body (applied at the end of the tick).
+      // Necromancers nearby (and anyone else who raises the dead) may raise the body, at the end of the tick.
       for (const n of liveHeroes(sim)) {
-        if (n.heroClass !== 'necromancer' || dist(n, to) > 320 || (n.raiseReadyAt ?? 0) > sim.tick) continue;
+        const chance = n.trait?.raise ?? (n.heroClass === 'necromancer' ? 0.4 : 0);
+        if (!chance || dist(n, to) > 320 || (n.raiseReadyAt ?? 0) > sim.tick) continue;
         if (sim.raises.some((r) => r.necroId === n.id)) continue;
-        if (sim.rng.chance(n.defId === 'grell' ? 0.6 : 0.4)) sim.raises.push({ necroId: n.id, corpseId: to.id });
+        if (sim.rng.chance(chance)) sim.raises.push({ necroId: n.id, corpseId: to.id });
       }
       if (to.stolen) thiefDown(sim, to, from);
       if (to.mimicChest !== undefined) mimicLoot(sim, to);
-      if (from?.side !== 'enemy') {
-        sim.gold += to.gold * (1 + 0.15 * (sim.region.tier - 1)) * boon(sim, 'fortune');
+      if (party) {
+        sim.gold += to.gold * (1 + 0.15 * (sim.region.tier - 1)) * boon(sim, 'fortune') * (to.big ? sim.bigGold : 1);
         sim.xp += to.xp * (sim.orders.focus === 'hunt' ? 1.2 : 1) * boon(sim, 'insight');
       }
       if (from) {
         from.kills += 1;
         if (from.side === 'hero') sim.groups[to.group].lastKiller = from.name;
+        // Bloodlust and Light fingers.
+        const ft = from.alive ? from.trait : undefined;
+        if (ft?.killHeal) {
+          const back = Math.min(from.maxHp - from.hp, from.maxHp * ft.killHeal);
+          from.hp += back;
+          if (back >= 1) sim.events.push({ t: 'heal', x: from.x, y: from.y - 30, amount: Math.round(back) });
+        }
+        if (ft?.killGold) {
+          const coins = ft.killGold * sim.region.tier;
+          sim.gold += coins;
+          sim.events.push({ t: 'loot', x: to.x, y: to.y - 20, gold: coins });
+        }
       }
     } else if (to.minion) {
       // Raised dead just crumble.
@@ -1446,8 +1617,15 @@ export function damage(sim: Sim, from: Unit | null, to: Unit, raw: number, canCr
           once(sim, `rage-${f.id}`, `${f.name} screamed ${to.name}'s name and fought like a storm.`, f, `${to.name}!`);
         }
       }
+      // Dirge: the fallen are remembered in every verse.
+      const singer = liveHeroes(sim).find((h) => h.trait?.dirge);
+      if (singer) {
+        for (const h of liveHeroes(sim)) h.atk *= singer.trait!.dirge!;
+        log(sim, `${singer.name} sang ${to.name}'s name, and everyone still standing hit harder for it.`);
+      }
     }
   }
+  return amt;
 }
 
 /**
@@ -1549,7 +1727,7 @@ function heroTarget(sim: Sim, u: Unit, all: Unit[]): Unit | null {
 }
 
 export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
-  if (u.structure) return;
+  if (u.structure || (u.stunUntil ?? 0) > sim.tick) return;
   u.cd -= DT * (u.actMul ?? 1);
   if ((u.wardUntil ?? 0) > sim.tick) {
     u.hesitate = 0;
@@ -1560,7 +1738,7 @@ export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
     return;
   }
   // Cowards run for cover when badly hurt.
-  if (u.personality === 'cowardly' && (u.wardUntil ?? 0) <= sim.tick) {
+  if (u.personality === 'cowardly' && (u.wardUntil ?? 0) <= sim.tick && !sim.fearless) {
     if (u.fleeing <= 0 && u.hp / u.maxHp < 0.35) {
       u.fleeing = 3;
       once(sim, `flee-${u.id}`, `${u.name} squeaked and ran for cover.`, u, 'Nope!');
@@ -1589,16 +1767,21 @@ export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
       }
     }
   }
+  // The signature ability, when its moment has come (three stars and up).
+  if (u.sig && u.cd <= 0 && trySignature(sim, u, foes, friends)) return;
   // Healers look after hurt friends first.
   if (u.heal > 0) {
     const hurt = friends.filter((f) => f.hp / f.maxHp < 0.75 && dist(u, f) <= u.range + 40);
     if (hurt.length && u.cd <= 0) {
       const t = hurt.reduce((a, b) => (a.hp / a.maxHp < b.hp / b.maxHp ? a : b));
-      const amt = Math.min(t.maxHp - t.hp, u.heal * sim.rng.range(0.9, 1.1));
+      const tr = u.trait;
+      // Mercy: more for those who need it most.
+      const amt = Math.min(t.maxHp - t.hp, u.heal * sim.rng.range(0.9, 1.1) * (tr?.healLow && t.hp / t.maxHp < 0.4 ? tr.healLow : 1));
       t.hp += amt;
       u.cd = u.attackRate;
       sim.events.push({ t: 'shot', fromX: u.x, fromY: u.y - 20, toX: t.x, toY: t.y - 20, kind: 'holy' });
       if (amt >= 1) sim.events.push({ t: 'heal', x: t.x, y: t.y - 30, amount: Math.round(amt) });
+      if (tr) afterHeal(sim, u, t, amt, foes, friends);
       return;
     }
   }
@@ -1617,6 +1800,14 @@ export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
     }
     u.targetId = target?.id ?? null;
   }
+  // Taunted (Stand Firm, Challenge...): no choice in the matter.
+  if (u.side === 'enemy' && (u.tauntUntil ?? 0) > sim.tick) {
+    const taunter = foes.find((f) => f.id === u.tauntBy);
+    if (taunter) {
+      target = taunter;
+      u.targetId = taunter.id;
+    }
+  }
   if (!target) return;
   const d = dist(u, target);
   if (d > u.range) {
@@ -1631,15 +1822,91 @@ export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
     const kind = u.heroClass === 'mage' ? 'magic' : u.heroClass === 'cleric' ? 'holy' : u.heroClass === 'necromancer' ? 'dark' : u.key === 'bandit_xbow' ? 'bolt' : u.key === 'goblin_bomber' ? 'bomb' : u.key === 'gloom_heart' || u.key === 'banshee' ? 'dark' : u.key === 'dragon' || u.key === 'wyrmling' || u.key === 'imp' ? 'fire' : 'arrow';
     sim.events.push({ t: 'shot', fromX: u.x, fromY: u.y - 24, toX: target.x, toY: target.y - 20, kind });
   }
-  let atk = u.atk * (u.side === 'hero' && sim.morale < 75 ? 0.9 : 1);
+  let atk = u.atk * (u.side === 'hero' && sim.morale < 75 && !sim.fearless ? 0.9 : 1);
   if (u.grudge && target.family === u.grudge) atk *= 1.25;
   if (u.personality === 'gloryhound' && target.maxHp >= Math.max(...foes.map((f) => f.maxHp)) * 0.9) atk *= 1.15;
   if ((u.rallyUntil ?? 0) > sim.tick) atk *= 1.25;
   if (sim.stormUntil > sim.tick && u.range > 100) atk *= 0.75;
   if (u.heroClass === 'dragonslayer') atk *= target.family === 'Dragonkin' ? 2 : target.big ? 1.5 : 1;
-  damage(sim, u, target, atk, true);
+  // The attacker's trait: a first strike from hiding, a big arm, a sapper's eye for weak stone.
+  const tr = u.trait;
+  if (tr) {
+    if (tr.opener && u.openerReady) {
+      atk *= tr.opener;
+      if (!u.pet) once(sim, `opener-${u.id}`, `${u.name} struck before anyone saw it coming.`);
+    }
+    if (tr.vsBig && target.big) atk *= tr.vsBig;
+    if (tr.vsStructure && (target.structure || target.family === 'Constructs')) atk *= tr.vsStructure;
+  }
+  u.openerReady = false;
+  const dealt = damage(sim, u, target, atk, true);
+  if (tr && dealt > 0) afterHit(sim, u, target, dealt, foes);
   if (u.splash > 0) {
-    for (const f of foes) if (f !== target && f.alive && dist(f, target) < u.splash) damage(sim, u, f, atk * 0.5, false);
+    for (const f of foes) {
+      if (f === target || !f.alive || dist(f, target) >= u.splash) continue;
+      const also = damage(sim, u, f, atk * 0.5, false);
+      // Rot magic and Kindling cling to everything the spell touches.
+      if (also > 0 && (tr?.poison || tr?.burn)) afterHit(sim, u, f, also, []);
+    }
+  }
+}
+
+/** Poison or fire on a unit: `total` damage over `sec` seconds, credited to whoever set it. A weaker one never replaces a stronger. */
+export function setDot(sim: Sim, by: Unit, to: Unit, total: number, sec: number, kind: 'poison' | 'burn') {
+  if (!to.alive || to.structure) return;
+  const dps = total / sec;
+  if ((to.dotUntil ?? 0) > sim.tick && (to.dotDps ?? 0) > dps) return;
+  to.dotDps = dps;
+  to.dotUntil = sim.tick + sec * TPS;
+  to.dotBy = by.id;
+  to.dotKind = kind;
+}
+
+/** What an attacker's trait leaves on the target: venom, fire, a chill, an undertow. */
+function afterHit(sim: Sim, u: Unit, target: Unit, dealt: number, foes: Unit[]) {
+  const tr = u.trait!;
+  if (tr.poison) setDot(sim, u, target, dealt * tr.poison, TRAIT_DOT_SEC, 'poison');
+  if (tr.burn) setDot(sim, u, target, dealt * tr.burn, TRAIT_DOT_SEC, 'burn');
+  if (tr.slow && target.alive && !target.structure) target.slowUntil = Math.max(target.slowUntil ?? 0, sim.tick + tr.slow * TPS);
+  if (tr.pull) {
+    for (const f of foes) {
+      if (f === target || !f.alive || f.structure || f.fixed || f.boss || f.nest) continue;
+      const d = dist(f, target);
+      if (d > 40 && d < 170) {
+        const step = Math.min(tr.pull, d - 40);
+        f.x += ((target.x - f.x) / d) * step;
+        f.y += ((target.y - f.y) / d) * step;
+      }
+    }
+  }
+}
+
+/** What a healer's trait adds to a heal: more mending, a splash, a burn for the undead, a harder skin. */
+function afterHeal(sim: Sim, u: Unit, t: Unit, amt: number, foes: Unit[], friends: Unit[]) {
+  const tr = u.trait!;
+  if (amt < 1) return;
+  if (tr.healHot) {
+    t.hotHps = Math.max((t.hotUntil ?? 0) > sim.tick ? t.hotHps ?? 0 : 0, (amt * tr.healHot) / TRAIT_HOT_SEC);
+    t.hotUntil = sim.tick + TRAIT_HOT_SEC * TPS;
+  }
+  if (tr.healSplash) {
+    for (const f of friends) {
+      if (f === t || !f.alive || f.cart || dist(f, t) > 110) continue;
+      const more = Math.min(f.maxHp - f.hp, amt * tr.healSplash);
+      f.hp += more;
+      if (more >= 1) sim.events.push({ t: 'heal', x: f.x, y: f.y - 30, amount: Math.round(more) });
+    }
+  }
+  if (tr.healSmite) {
+    const dead = nearest(u, foes.filter((f) => f.alive && f.family === 'Undead' && dist(u, f) < 300));
+    if (dead) {
+      sim.events.push({ t: 'shot', fromX: u.x, fromY: u.y - 20, toX: dead.x, toY: dead.y - 20, kind: 'holy' });
+      wound(sim, u, dead, amt * tr.healSmite);
+    }
+  }
+  if (tr.healGuard) {
+    t.guardMul = (t.guardUntil ?? 0) > sim.tick ? Math.min(t.guardMul ?? 1, tr.healGuard) : tr.healGuard;
+    t.guardUntil = Math.max(t.guardUntil ?? 0, sim.tick + 3 * TPS);
   }
 }
 
@@ -1673,7 +1940,7 @@ export function gain(sim: Sim, m: Material, n: number) {
 function takeChest(sim: Sim, c: Chest, lead = 'A chest by the path', itemBonus = 0) {
   if (c.vault) return openVault(sim, c);
   c.taken = true;
-  c.gold = Math.round(c.gold * boon(sim, 'fortune'));
+  c.gold = Math.round(c.gold * boon(sim, 'fortune') * sim.chestGold);
   sim.gold += c.gold;
   sim.events.push({ t: 'loot', x: c.x, y: c.y, gold: c.gold });
   // A chest worth a detour (and a fight) holds more than a crate by the road.
@@ -2003,7 +2270,7 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
     if (inputs[sim.inputIndex].tick === sim.tick) applyInput(sim, inputs[sim.inputIndex]);
     sim.inputIndex++;
   }
-  sim.mana = Math.min(MANA_MAX, sim.mana + MANA_REGEN * DT);
+  sim.mana = Math.min(MANA_MAX, sim.mana + MANA_REGEN * sim.manaMult * DT);
   if (sim.stormUntil && sim.stormUntil === sim.tick) log(sim, 'The storm blew over. The sun came out on soaked heroes.');
   // Spell effects: how fast everyone moves and swings this tick.
   for (const u of sim.units) {
@@ -2011,8 +2278,19 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
     const rooted = (u.rootUntil ?? 0) > sim.tick;
     const slowed = (u.slowUntil ?? 0) > sim.tick;
     const hasted = (u.hasteUntil ?? 0) > sim.tick;
-    u.moveMul = rooted ? 0 : (slowed ? 0.5 : 1) * (hasted ? 1.35 : 1) * (sim.stormUntil > sim.tick ? 0.75 : 1);
+    u.moveMul = rooted || (u.stunUntil ?? 0) > sim.tick ? 0 : (slowed ? 0.5 : 1) * (hasted ? 1.35 : 1) * (sim.stormUntil > sim.tick ? 0.75 : 1);
     u.actMul = (slowed ? 0.7 : 1) * (hasted ? 1.35 : 1);
+    // Thick hide and Living armor grow back all the time; poison, fire and mending tick once a second.
+    if (u.trait?.regen) u.hp = Math.min(u.maxHp, u.hp + u.maxHp * u.trait.regen * DT);
+    if (sim.tick % TPS === u.id % TPS) {
+      if ((u.hotUntil ?? 0) > sim.tick && u.hp < u.maxHp) {
+        const more = Math.min(u.maxHp - u.hp, u.hotHps ?? 0);
+        u.hp += more;
+        if (more >= 1) sim.events.push({ t: 'heal', x: u.x, y: u.y - 30, amount: Math.round(more) });
+      }
+      if ((u.dotUntil ?? 0) > sim.tick && (u.dotDps ?? 0) > 0) wound(sim, unitById(sim, u.dotBy ?? null) ?? null, u, u.dotDps!);
+      if (!u.alive) continue;
+    }
     // Raised dead crumble when their time is up.
     if (u.minion && (u.expiresAt ?? 0) <= sim.tick) {
       u.alive = false;
@@ -2061,7 +2339,8 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
   const wasInCombat = sim.inCombat;
   sim.inCombat = activeEnemies.length > 0 && sim.phase !== 'home';
   if (sim.inCombat && !wasInCombat) {
-    for (const h of party) if (h.personality === 'cowardly') h.hesitate = 1.5;
+    for (const h of party) if (h.personality === 'cowardly' && !sim.fearless) h.hesitate = 1.5;
+    startFight(sim, allies, activeEnemies);
   }
 
   // Retreat rule.
@@ -2198,6 +2477,12 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
     if (e.side !== 'enemy' || !e.alive || e.structure || e.thief || e.flees) continue;
     const g = sim.groups[e.group];
     if (!g.active) continue;
+    // Charmed (Mischief, Bewilder, Last Dream): it fights its own side until it wears off.
+    if ((e.charmUntil ?? 0) > sim.tick) {
+      const mates = sim.units.filter((m) => m !== e && m.side === 'enemy' && m.alive && !m.structure && !m.gone && sim.groups[m.group].active && dist(m, e) < 420);
+      if (mates.length) unitAct(sim, e, mates, []);
+      continue;
+    }
     const near = allies.filter((h) => h.alive && dist(h, e) < LEASH);
     if (near.length && dist(e, { x: e.homeX, y: e.homeY }) < LEASH) {
       unitAct(sim, e, near, byGroup.get(e.group) ?? []);
@@ -2215,8 +2500,11 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
       g.cleared = true;
       const [m1, m2] = BIOME_MATERIALS[sim.region.biome];
       if (sim.fiveTribe === 'ashborn') for (const h of party) h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.1);
-      // Old Bogga's toad eats well after a fight.
-      for (const t of sim.units) if (t.pet && t.alive && t.sprite === 'pet_toad') t.hp = Math.min(t.maxHp, t.hp + t.maxHp * 0.3);
+      // Big appetite: Old Bogga's toad eats well after a fight.
+      for (const t of sim.units) {
+        const feast = t.pet && t.alive ? unitById(sim, t.ownerId ?? null)?.trait?.petFeast : undefined;
+        if (feast) t.hp = Math.min(t.maxHp, t.hp + t.maxHp * feast);
+      }
       gain(sim, m1, sim.rng.int(1, 2));
       if (sim.rng.chance(0.6)) gain(sim, m2, 1);
       const who = g.lastKiller ?? party.reduce((a, b) => (a.kills >= b.kills ? a : b)).name;
@@ -2508,8 +2796,10 @@ const TRAP_NAME: Record<ChestTrap, string> = { needle: 'a poisoned needle', gas:
 function chestTrap(sim: Sim, c: Chest, party: Unit[], lead: string): string {
   const trap = c.trap!;
   const stance = sim.orders.stance;
-  const spotter = party.find((u) => u.heroClass === 'rogue') ?? party.find((u) => u.personality === 'protective' || u.personality === 'curious');
-  if (stance === 'cautious' || (stance === 'balanced' && spotter && sim.rng.chance(0.6))) {
+  // Keen eyes never miss a trap (unless the orders are to tear every chest open regardless).
+  const keen = party.find((u) => u.id === sim.spotter);
+  const spotter = keen ?? party.find((u) => u.heroClass === 'rogue') ?? party.find((u) => u.personality === 'protective' || u.personality === 'curious');
+  if (stance === 'cautious' || (stance === 'balanced' && spotter && (!!keen || sim.rng.chance(0.6)))) {
     const who = stance === 'cautious' ? (spotter ?? party[0]) : spotter!;
     sim.pauseUntil = Math.max(sim.pauseUntil, sim.tick + 3 * TPS);
     if (who) sim.events.push({ t: 'shout', id: who.id, text: 'Hold on…' });
@@ -2558,8 +2848,9 @@ function wakeMimic(sim: Sim, c: Chest, party: Unit[]) {
   m.y = m.homeY = c.y + (dy / len) * 80;
   m.mimicChest = c.id;
   sim.groups[g].family = m.family!;
-  const wary = party.find((u) => u.heroClass === 'ranger' || u.heroClass === 'rogue');
-  if (wary && sim.rng.chance(0.5)) {
+  const keen = party.find((u) => u.id === sim.spotter);
+  const wary = keen ?? party.find((u) => u.heroClass === 'ranger' || u.heroClass === 'rogue');
+  if (wary && (!!keen || sim.rng.chance(0.5))) {
     m.cd = m.attackRate + 2;
     log(sim, `${wary.name} poked the chest with a stick first, and it bit the stick in half. A mimic!`);
     sim.events.push({ t: 'shout', id: wary.id, text: 'Knew it!' });

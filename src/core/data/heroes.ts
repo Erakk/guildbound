@@ -1,4 +1,5 @@
 import type { HeroClass, HeroDef, Personality, Rarity, Stats, Tribe } from '../types';
+import { SIGNATURES, traitText } from './traits';
 
 // Base stats come from class + tribe + rarity, so every tribe gets the same total budget.
 const CLASS_BASE: Record<HeroClass, Stats> = {
@@ -54,84 +55,85 @@ function baseStats(heroClass: HeroClass, tribe: Tribe, rarity: Rarity): Stats {
   return out;
 }
 
-type Row = [id: string, name: string, title: string, tribe: Tribe, cls: HeroClass, rarity: Rarity, trait: string, signature: string, quote: string];
+// (Each hero's trait and signature ability live in ./traits, next to what they do.)
+type Row = [id: string, name: string, title: string, tribe: Tribe, cls: HeroClass, rarity: Rarity, quote: string];
 
 // Tribe gaps from the design: Thornkin and Moonveil have no Warriors, Ironroot no Mages,
 // Ashborn no Clerics, Fenfolk no Rangers, Dawnwings no Rogues, Hollowed no Bards.
 const ROWS: Row[] = [
-  ['brannoc', 'Brannoc', 'the Unbudging', 'ironroot', 'warrior', 'common', 'Stubborn: +20% Resolve below half health', 'Stand Firm', "Mountains don't move. Neither do I."],
-  ['hilda', 'Hilda', 'Runecaller', 'ironroot', 'cleric', 'uncommon', 'Rune-ward: allies near her take 10% less damage', 'Stone Blessing', 'The runes remember. So do I.'],
-  ['dorrik', 'Dorrik', 'Sapper', 'ironroot', 'rogue', 'common', 'Demolitions: +30% damage to constructs and gates', 'Short Fuse', 'Stand back. Further.'],
-  ['grimgar', 'Grimgar', 'Boltwright', 'ironroot', 'ranger', 'rare', 'Heavy bolts: attacks slow the target', 'Piercing Volley', 'One bolt, two goblins. Efficient.'],
-  ['varra', 'Thane Varra', 'Shieldmother', 'ironroot', 'warrior', 'epic', 'Shield wall: front row takes 15% less damage', 'Hold the Hall', 'Behind me. All of you.'],
+  ['brannoc', 'Brannoc', 'the Unbudging', 'ironroot', 'warrior', 'common', "Mountains don't move. Neither do I."],
+  ['hilda', 'Hilda', 'Runecaller', 'ironroot', 'cleric', 'uncommon', 'The runes remember. So do I.'],
+  ['dorrik', 'Dorrik', 'Sapper', 'ironroot', 'rogue', 'common', 'Stand back. Further.'],
+  ['grimgar', 'Grimgar', 'Boltwright', 'ironroot', 'ranger', 'rare', 'One bolt, two goblins. Efficient.'],
+  ['varra', 'Thane Varra', 'Shieldmother', 'ironroot', 'warrior', 'epic', 'Behind me. All of you.'],
 
-  ['mirela', 'Mirela', 'of the Lantern', 'freeholders', 'cleric', 'common', 'Steady hands: heals 10% more', 'Lantern Prayer', 'Light finds a way.'],
-  ['edric', 'Sir Edric', 'the Second Son', 'freeholders', 'warrior', 'uncommon', 'Chivalry: protects the weakest ally', 'Challenge', 'For the Freeholds!'],
-  ['rowan', 'Rowan', 'Quickfingers', 'freeholders', 'rogue', 'common', 'Light touch: +20% gold from chests', 'Pickpocket', "It wasn't nailed down."],
-  ['tamsin', 'Tamsin', 'Songweaver', 'freeholders', 'bard', 'rare', 'Marching song: party travels 10% faster', 'Ballad of Courage', 'Every road needs a song.'],
+  ['mirela', 'Mirela', 'of the Lantern', 'freeholders', 'cleric', 'common', 'Light finds a way.'],
+  ['edric', 'Sir Edric', 'the Second Son', 'freeholders', 'warrior', 'uncommon', 'For the Freeholds!'],
+  ['rowan', 'Rowan', 'Quickfingers', 'freeholders', 'rogue', 'common', "It wasn't nailed down."],
+  ['tamsin', 'Tamsin', 'Songweaver', 'freeholders', 'bard', 'rare', 'Every road needs a song.'],
 
-  ['lyra', 'Lyra', 'Leafshadow', 'thornkin', 'ranger', 'common', 'Keen eyes: finds 15% more hidden things', "Hunter's Mark", 'I saw them before they saw me.'],
-  ['briar', 'Briar', 'Thornstep', 'thornkin', 'rogue', 'common', 'Ambusher: first strike deals double damage', 'Bramble Trap', 'Mind the thorns.'],
-  ['faelan', 'Faelan', 'Sporewise', 'thornkin', 'mage', 'uncommon', 'Rot magic: attacks spread a weak poison', 'Spore Cloud', 'The forest eats everything, eventually.'],
-  ['sylwen', 'Sylwen', 'Oakheart', 'thornkin', 'cleric', 'rare', 'Regrowth: heals over time', "Grove's Embrace", 'Rest. The trees are watching.'],
+  ['lyra', 'Lyra', 'Leafshadow', 'thornkin', 'ranger', 'common', 'I saw them before they saw me.'],
+  ['briar', 'Briar', 'Thornstep', 'thornkin', 'rogue', 'common', 'Mind the thorns.'],
+  ['faelan', 'Faelan', 'Sporewise', 'thornkin', 'mage', 'uncommon', 'The forest eats everything, eventually.'],
+  ['sylwen', 'Sylwen', 'Oakheart', 'thornkin', 'cleric', 'rare', 'Rest. The trees are watching.'],
 
-  ['kragga', 'Kragga', 'Bloodtusk', 'ashborn', 'warrior', 'uncommon', 'Bloodlust: heals on every kill', 'Berserk', 'MORE!'],
-  ['urzog', 'Urzog', 'the Thrower', 'ashborn', 'ranger', 'common', 'Big arm: thrown axes hit hard', 'Axe Storm', 'Catch.'],
-  ['gorm', 'Gorm', 'Wardrummer', 'ashborn', 'bard', 'common', 'War drums: party attacks 10% faster', 'Thunder Beat', 'BOOM. BOOM. BOOM.'],
-  ['ashka', 'Ashka', 'Cinderseer', 'ashborn', 'mage', 'rare', 'Kindling: fire spells leave burning ground', 'Ash Rain', 'Everything burns. Some things twice.'],
-  ['embermaw', 'Embermaw', 'the Unchained', 'ashborn', 'warrior', 'legendary', 'Living furnace: burns enemies who strike him', 'Eruption', 'They chained me once. Once.'],
+  ['kragga', 'Kragga', 'Bloodtusk', 'ashborn', 'warrior', 'uncommon', 'MORE!'],
+  ['urzog', 'Urzog', 'the Thrower', 'ashborn', 'ranger', 'common', 'Catch.'],
+  ['gorm', 'Gorm', 'Wardrummer', 'ashborn', 'bard', 'common', 'BOOM. BOOM. BOOM.'],
+  ['ashka', 'Ashka', 'Cinderseer', 'ashborn', 'mage', 'rare', 'Everything burns. Some things twice.'],
+  ['embermaw', 'Embermaw', 'the Unchained', 'ashborn', 'warrior', 'legendary', 'They chained me once. Once.'],
 
-  ['ssiv', 'Ssiv', 'Reedtongue', 'fenfolk', 'rogue', 'common', 'Venom: attacks poison', 'Venom Ambush', 'Sssoft steps, sssharp teeth.'],
-  ['mudtail', 'Mudtail', 'the Patient', 'fenfolk', 'warrior', 'common', 'Thick hide: regenerates slowly', 'Bog Grip', 'The swamp waits. So do I.'],
-  ['oss', 'Oss', 'Tidecaller', 'fenfolk', 'cleric', 'uncommon', 'Cleansing rain: heals remove poison', 'Swamp Mist', 'Water carries all things home.'],
-  ['ixa', 'Ixa', 'Deepwhisper', 'fenfolk', 'mage', 'rare', 'Undertow: spells pull enemies together', 'Drowning Grasp', 'The deep is listening.'],
+  ['ssiv', 'Ssiv', 'Reedtongue', 'fenfolk', 'rogue', 'common', 'Sssoft steps, sssharp teeth.'],
+  ['mudtail', 'Mudtail', 'the Patient', 'fenfolk', 'warrior', 'common', 'The swamp waits. So do I.'],
+  ['oss', 'Oss', 'Tidecaller', 'fenfolk', 'cleric', 'uncommon', 'Water carries all things home.'],
+  ['ixa', 'Ixa', 'Deepwhisper', 'fenfolk', 'mage', 'rare', 'The deep is listening.'],
 
-  ['elowen', 'Elowen', 'Mothwing', 'moonveil', 'mage', 'common', 'Moonlit: +15% Arcana at night', 'Starfall', 'Did you hear the moths sing?'],
-  ['pip', 'Pip', 'Lanternjack', 'moonveil', 'bard', 'common', 'Mischief: enemies sometimes attack each other', 'Bewilder', 'Wrong way, silly.'],
-  ['nyx', 'Nyx', 'Hollowstep', 'moonveil', 'rogue', 'uncommon', 'Blink: dodges the first hit of each fight', 'Shadow Swap', 'Behind you. No, the other behind.'],
-  ['selune', 'Selune', 'of the Silver Court', 'moonveil', 'cleric', 'epic', 'Dreamward: party immune to fear', 'Moonwell', 'Sleep now. I will keep watch.'],
+  ['elowen', 'Elowen', 'Mothwing', 'moonveil', 'mage', 'common', 'Did you hear the moths sing?'],
+  ['pip', 'Pip', 'Lanternjack', 'moonveil', 'bard', 'common', 'Wrong way, silly.'],
+  ['nyx', 'Nyx', 'Hollowstep', 'moonveil', 'rogue', 'uncommon', 'Behind you. No, the other behind.'],
+  ['selune', 'Selune', 'of the Silver Court', 'moonveil', 'cleric', 'epic', 'Sleep now. I will keep watch.'],
 
-  ['aurelia', 'Aurelia', 'Dawnmantle', 'dawnwings', 'warrior', 'epic', 'Sanctuary: party heals 10% more', 'Radiant Bulwark', 'Stand in my light.'],
-  ['seraphiel', 'Seraphiel', 'the Kind', 'dawnwings', 'cleric', 'uncommon', 'Mercy: heals the weakest ally first', 'Halo of Mending', 'No one falls today.'],
-  ['caelum', 'Caelum', 'Skyshot', 'dawnwings', 'ranger', 'common', 'High ground: +20% range', 'Sunlance', 'From up here, everything is a target.'],
-  ['lumen', 'Lumen', 'Choirwing', 'dawnwings', 'bard', 'rare', 'Hymn: party Resolve +15%', 'Song of Dawn', 'Sing with me.'],
+  ['aurelia', 'Aurelia', 'Dawnmantle', 'dawnwings', 'warrior', 'epic', 'Stand in my light.'],
+  ['seraphiel', 'Seraphiel', 'the Kind', 'dawnwings', 'cleric', 'uncommon', 'No one falls today.'],
+  ['caelum', 'Caelum', 'Skyshot', 'dawnwings', 'ranger', 'common', 'From up here, everything is a target.'],
+  ['lumen', 'Lumen', 'Choirwing', 'dawnwings', 'bard', 'rare', 'Sing with me.'],
 
-  ['hollis', 'Sir Hollis', 'the Oathbound', 'hollowed', 'warrior', 'common', 'Deathless: survives one killing blow per trip', 'Grave Oath', 'I swore to stand. I still stand.'],
-  ['vesper', 'Vesper', 'Gravehand', 'hollowed', 'rogue', 'uncommon', 'Cold touch: attacks slow', 'Chill of the Tomb', '...'],
-  ['wren', 'Wren', 'Ashwarden', 'hollowed', 'ranger', 'rare', 'Bone arrows: ignore some armor', 'Mourning Shot', 'I knew your grandfather. He missed too.'],
-  ['morrow', 'Morrow', 'the Unburied', 'hollowed', 'mage', 'legendary', 'Grave tide: raises fallen foes to fight', 'Grave Tide', 'Death is a door. I hold the key.'],
+  ['hollis', 'Sir Hollis', 'the Oathbound', 'hollowed', 'warrior', 'common', 'I swore to stand. I still stand.'],
+  ['vesper', 'Vesper', 'Gravehand', 'hollowed', 'rogue', 'uncommon', '...'],
+  ['wren', 'Wren', 'Ashwarden', 'hollowed', 'ranger', 'rare', 'I knew your grandfather. He missed too.'],
+  ['morrow', 'Morrow', 'the Unburied', 'hollowed', 'mage', 'legendary', 'Death is a door. I hold the key.'],
 
   // ---- Prestige classes (unlocked by achievements) ----
   // Beastmasters: Thornkin, Ashborn, Fenfolk, Moonveil, Hollowed.
-  ['tamra', 'Tamra', 'Wolfsister', 'thornkin', 'beastmaster', 'common', 'Pack bond: her wolf hits 20% harder', 'Call the Pack', "He bites. I mostly don't."],
-  ['grukk', 'Grukk', 'Boar-Rider', 'ashborn', 'beastmaster', 'uncommon', 'Stampede: his boar charges the first enemy it sees', 'Tusk Charge', 'Squealer goes first. Then me.'],
-  ['bogga', 'Old Bogga', 'Toadmother', 'fenfolk', 'beastmaster', 'rare', 'Big appetite: her toad heals when it wins a fight', 'Swallow Whole', 'Hungry, my sweet? Go on, then.'],
-  ['graves', 'Graves', 'Kennelkeeper', 'hollowed', 'beastmaster', 'rare', 'Bone hound: his dog cannot be frightened', 'Fetch', 'Good boy. Good, dead boy.'],
-  ['isolde', 'Isolde', 'Nightmane', 'moonveil', 'beastmaster', 'epic', 'Moon wolf: her wolf moves like a shadow', 'Howl at the Moon', 'We hunt when the moon says so.'],
+  ['tamra', 'Tamra', 'Wolfsister', 'thornkin', 'beastmaster', 'common', "He bites. I mostly don't."],
+  ['grukk', 'Grukk', 'Boar-Rider', 'ashborn', 'beastmaster', 'uncommon', 'Squealer goes first. Then me.'],
+  ['bogga', 'Old Bogga', 'Toadmother', 'fenfolk', 'beastmaster', 'rare', 'Hungry, my sweet? Go on, then.'],
+  ['graves', 'Graves', 'Kennelkeeper', 'hollowed', 'beastmaster', 'rare', 'Good boy. Good, dead boy.'],
+  ['isolde', 'Isolde', 'Nightmane', 'moonveil', 'beastmaster', 'epic', 'We hunt when the moon says so.'],
   // Paladins: Freeholders, Ironroot, Dawnwings.
-  ['gwen', 'Dame Gwen', 'of the White Road', 'freeholders', 'paladin', 'common', 'Lay on hands: heals allies next to her', 'Oath of Mercy', 'Hold the line. I have you.'],
-  ['torvald', 'Torvald', 'Oathhammer', 'ironroot', 'paladin', 'uncommon', 'Rune-plate: takes 10% less damage', 'Hammer of Vows', 'An oath is stone. I am stone.'],
-  ['solenne', 'Solenne', 'Lightbringer', 'dawnwings', 'paladin', 'legendary', 'Radiance: her heals also burn the undead', 'Judgement', 'The night ends where I stand.'],
+  ['gwen', 'Dame Gwen', 'of the White Road', 'freeholders', 'paladin', 'common', 'Hold the line. I have you.'],
+  ['torvald', 'Torvald', 'Oathhammer', 'ironroot', 'paladin', 'uncommon', 'An oath is stone. I am stone.'],
+  ['solenne', 'Solenne', 'Lightbringer', 'dawnwings', 'paladin', 'legendary', 'The night ends where I stand.'],
   // Necromancers: Fenfolk, Moonveil, Hollowed.
-  ['ossian', 'Ossian', 'the Gravekeeper', 'hollowed', 'necromancer', 'common', 'Old friends: raised dead last longer', 'Rise', 'You are not done yet. Get up.'],
-  ['grell', 'Grell', 'Bogwight', 'fenfolk', 'necromancer', 'uncommon', 'Bog bodies: raises fallen foes more often', 'Mire Call', 'The swamp keeps everything. I borrow.'],
-  ['vanthe', 'Vanthe', 'Dreamreaper', 'moonveil', 'necromancer', 'rare', 'Dream thread: raised dead hit harder', 'Last Dream', 'Sleep, and then wake for me.'],
+  ['ossian', 'Ossian', 'the Gravekeeper', 'hollowed', 'necromancer', 'common', 'You are not done yet. Get up.'],
+  ['grell', 'Grell', 'Bogwight', 'fenfolk', 'necromancer', 'uncommon', 'The swamp keeps everything. I borrow.'],
+  ['vanthe', 'Vanthe', 'Dreamreaper', 'moonveil', 'necromancer', 'rare', 'Sleep, and then wake for me.'],
   // Dragonslayers: Freeholders, Thornkin, Ironroot, Ashborn, Dawnwings.
-  ['fenn', 'Fenn', 'Scalehunter', 'thornkin', 'dragonslayer', 'common', 'Trophy hunter: +gold from big kills', 'Heartseeker', 'The bigger they are, the bigger the hat.'],
-  ['bruni', 'Bruni', 'Anvilheart', 'ironroot', 'dragonslayer', 'uncommon', 'Fireproof beard: takes less damage from big foes', 'Anvil Drop', 'I have hit harder things than you. Mostly anvils.'],
-  ['valerian', 'Valerian', 'Sunspear', 'dawnwings', 'dragonslayer', 'rare', 'Dive: strikes from above when a fight starts', 'Falling Sun', 'Look up.'],
-  ['skarr', 'Skarr', 'the Fireproof', 'ashborn', 'dragonslayer', 'epic', 'Scorched: shrugs off fire', 'Wyrmbreaker', 'Your fire tickles.'],
-  ['aldric', 'Aldric', 'the Wyrmbane', 'freeholders', 'dragonslayer', 'legendary', 'Legend: the whole party is braver beside him', 'Dragonfall', 'I have done this before. Twice.'],
+  ['fenn', 'Fenn', 'Scalehunter', 'thornkin', 'dragonslayer', 'common', 'The bigger they are, the bigger the hat.'],
+  ['bruni', 'Bruni', 'Anvilheart', 'ironroot', 'dragonslayer', 'uncommon', 'I have hit harder things than you. Mostly anvils.'],
+  ['valerian', 'Valerian', 'Sunspear', 'dawnwings', 'dragonslayer', 'rare', 'Look up.'],
+  ['skarr', 'Skarr', 'the Fireproof', 'ashborn', 'dragonslayer', 'epic', 'Your fire tickles.'],
+  ['aldric', 'Aldric', 'the Wyrmbane', 'freeholders', 'dragonslayer', 'legendary', 'I have done this before. Twice.'],
 
   // ---- Secret heroes: one per tribe, each breaking their tribe's mould. Nobody says how to find them. ----
-  ['marta', 'Marta', 'the Lost Heir', 'freeholders', 'rogue', 'legendary', 'Royal blood: commoners open doors for her', 'Crown of Knives', 'Call me Your Majesty and I will cut you. Call me Marta.'],
-  ['oakhewn', 'Oakhewn', 'the Bark-Knight', 'thornkin', 'warrior', 'epic', 'Living armor: grows back what is cut away', 'Rootbound Stand', 'The forest sent me. It does not send twice.'],
-  ['runa', 'Runa', 'Deepglow', 'ironroot', 'mage', 'legendary', 'Rune-lit: the only Ironroot who ever learned the old letters', 'Word of the Deep', 'Stone remembers. I just read it aloud.'],
-  ['yssa', 'Yssa', 'Emberpriest', 'ashborn', 'cleric', 'epic', 'Cauterize: her heals burn clean', 'Hearthfire', 'Hold still. This will hurt, and then it will not.'],
-  ['quill', 'Quill', 'Tidewatcher', 'fenfolk', 'ranger', 'epic', 'Tide-eyed: sees what the water hides', 'Riptide Volley', 'I watched the sea for forty years. Now I watch you.'],
-  ['sable', 'Sable', 'the Moonblade', 'moonveil', 'warrior', 'legendary', 'Eclipse: strongest when the moon is up', 'Blade of the Long Night', 'The Moonveil do not fight with swords. I am not the Moonveil you know.'],
-  ['corvin', 'Corvin', 'Featherthief', 'dawnwings', 'rogue', 'epic', 'Light fingers: nobody counts feathers', 'Magpie Strike', 'Shiny? Mine.'],
-  ['lament', 'Lament', 'the Last Song', 'hollowed', 'bard', 'epic', 'Dirge: the fallen are remembered in every verse', 'Song for the Fallen', 'I sang at my own funeral. Nobody else came.'],
+  ['marta', 'Marta', 'the Lost Heir', 'freeholders', 'rogue', 'legendary', 'Call me Your Majesty and I will cut you. Call me Marta.'],
+  ['oakhewn', 'Oakhewn', 'the Bark-Knight', 'thornkin', 'warrior', 'epic', 'The forest sent me. It does not send twice.'],
+  ['runa', 'Runa', 'Deepglow', 'ironroot', 'mage', 'legendary', 'Stone remembers. I just read it aloud.'],
+  ['yssa', 'Yssa', 'Emberpriest', 'ashborn', 'cleric', 'epic', 'Hold still. This will hurt, and then it will not.'],
+  ['quill', 'Quill', 'Tidewatcher', 'fenfolk', 'ranger', 'epic', 'I watched the sea for forty years. Now I watch you.'],
+  ['sable', 'Sable', 'the Moonblade', 'moonveil', 'warrior', 'legendary', 'The Moonveil do not fight with swords. I am not the Moonveil you know.'],
+  ['corvin', 'Corvin', 'Featherthief', 'dawnwings', 'rogue', 'epic', 'Shiny? Mine.'],
+  ['lament', 'Lament', 'the Last Song', 'hollowed', 'bard', 'epic', 'I sang at my own funeral. Nobody else came.'],
 ];
 
 /** Heroes nobody can recruit until they find their way to the guild (see core/secretHeroes). */
@@ -202,7 +204,7 @@ const NATURE: Record<string, [Personality, string?, string?]> = {
 /** The animal each Beastmaster brings. */
 const PETS: Record<string, string> = { tamra: 'pet_wolf', grukk: 'pet_boar', bogga: 'pet_toad', graves: 'pet_bonehound', isolde: 'pet_moonwolf' };
 
-export const HEROES: HeroDef[] = ROWS.map(([id, name, title, tribe, heroClass, rarity, trait, signature, quote]) => ({
+export const HEROES: HeroDef[] = ROWS.map(([id, name, title, tribe, heroClass, rarity, quote]) => ({
   id,
   name,
   title,
@@ -210,8 +212,8 @@ export const HEROES: HeroDef[] = ROWS.map(([id, name, title, tribe, heroClass, r
   heroClass,
   rarity,
   base: baseStats(heroClass, tribe, rarity),
-  trait,
-  signature,
+  trait: traitText(id),
+  signature: SIGNATURES[id]?.name ?? '',
   quote,
   personality: NATURE[id]?.[0] ?? 'steady',
   grudge: NATURE[id]?.[1],

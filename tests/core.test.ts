@@ -976,7 +976,8 @@ describe('day, night, seasons and road events', () => {
     expect(winterFrost).toBeGreaterThan(0);
     const day = createSim({ regionId: 'oldmill', party: starters(), orders, seed: 1, time: 'day' }).units.find((u) => u.name === 'Elowen')!;
     const night = createSim({ regionId: 'oldmill', party: starters(), orders, seed: 1, time: 'night' }).units.find((u) => u.name === 'Elowen')!;
-    expect(night.atk).toBeCloseTo(day.atk * 1.15);
+    // The Moonveil's +15% at night, and Elowen's own Moonlit trait on top.
+    expect(night.atk).toBeCloseTo(day.atk * 1.15 * 1.15);
   });
 
   it('runs road events: a merchant to buy from, rivals, and storms', async () => {

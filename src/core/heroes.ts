@@ -1,4 +1,5 @@
 import { HERO_BY_ID, MAX_STARS } from './data/heroes';
+import { signatureRankAt } from './data/traits';
 import type { GameState, HeroDef, HeroInstance, Material, Rarity, Stats, Tribe } from './types';
 
 // Star bonuses from the design: +10%, +10%, +10%, +15%, +15% (compounding).
@@ -51,8 +52,9 @@ export function power(h: HeroInstance): number {
   return Math.round((s.might + s.finesse + s.arcana + s.vigor + s.resolve) * 2);
 }
 
-export function signatureUnlocked(h: HeroInstance): boolean {
-  return h.stars >= 3;
+/** The signature ability's rank: 0 until three stars, then 1, 2 at four stars and 3 at six (see data/traits). */
+export function signatureRank(h: HeroInstance): number {
+  return signatureRankAt(h.stars);
 }
 
 export function maxStars(h: HeroInstance): number {

@@ -1304,6 +1304,44 @@ function drawAura(g: Graphics, u: Unit, tick: number, time: number) {
   if ((u.hasteUntil ?? 0) > tick) g.ellipse(0, 0, 30, 10).stroke({ width: 2, color: 0xffd36a, alpha: 0.6 + 0.3 * Math.sin(time * 12) });
   if ((u.rallyUntil ?? 0) > tick) g.ellipse(0, 2, 33, 11).stroke({ width: 2, color: 0xf08a5a, alpha: 0.75 });
   if ((u.wardUntil ?? 0) > tick) g.circle(0, -84, 5).fill({ color: 0xfff6d8, alpha: 0.85 });
+  // Traits and signatures (data/traits).
+  // Standing firm: a pale guard in front of the hero.
+  if ((u.guardUntil ?? 0) > tick) g.arc(0, -22, 34, -Math.PI * 0.85, -Math.PI * 0.15).stroke({ width: 3.5, color: 0xa8c8e8, alpha: 0.85 });
+  // Mending: small green motes rising.
+  if ((u.hotUntil ?? 0) > tick) {
+    for (let i = 0; i < 3; i++) {
+      const p = (time * 0.9 + i / 3) % 1;
+      g.circle(-12 + i * 12, -8 - p * 44, 2.6).fill({ color: 0x9fe0b0, alpha: 0.9 * (1 - p) });
+    }
+  }
+  // Poison or fire: drops (green) or flames (orange) at the feet.
+  if ((u.dotUntil ?? 0) > tick) {
+    const col = u.dotKind === 'burn' ? 0xff8a3c : 0x8ed04a;
+    for (let i = 0; i < 3; i++) {
+      const p = (time * 1.6 + i / 3) % 1;
+      g.circle(-10 + i * 10, -4 - p * 18, 3 - p * 1.5).fill({ color: col, alpha: 0.85 * (1 - p) });
+    }
+  }
+  // Stunned: stars circling the head.
+  if ((u.stunUntil ?? 0) > tick) {
+    for (let i = 0; i < 3; i++) {
+      const a = time * 5 + (i / 3) * Math.PI * 2;
+      g.star(Math.cos(a) * 16, -78 + Math.sin(a) * 5, 4, 4.5, 2).fill({ color: 0xffe07a, alpha: 0.95 });
+    }
+  }
+  // Marked for everyone to bring down: a red reticle.
+  if ((u.markUntil ?? 0) > tick) {
+    g.circle(0, -30, 20).stroke({ width: 2, color: 0xe8423a, alpha: 0.8 });
+    g.moveTo(-26, -30).lineTo(-14, -30).moveTo(14, -30).lineTo(26, -30).moveTo(0, -56).lineTo(0, -44).moveTo(0, -16).lineTo(0, -4).stroke({ width: 2, color: 0xe8423a, alpha: 0.8 });
+  }
+  // Fooled into fighting its own side: a violet swirl overhead.
+  if ((u.charmUntil ?? 0) > tick) {
+    for (let i = 0; i < 2; i++) {
+      const a = time * 4 + i * Math.PI;
+      g.circle(Math.cos(a) * 12, -82 + Math.sin(a) * 4, 4).fill({ color: 0xc88aff, alpha: 0.9 });
+    }
+    g.ellipse(0, 0, 30, 10).stroke({ width: 2, color: 0xc88aff, alpha: 0.7 });
+  }
 }
 
 /** The burst when a spell lands. */

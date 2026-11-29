@@ -337,6 +337,34 @@ The party turns back later while underground, and climbs back up the stairs on t
 
 **Field stones near town:** in the first ring only the Watchtower ruins give stone, and Town Hall 2 needs 25. Now every trip to a first-ring area whose land gives no stone (Greenhollow, the Old Mill, Brackenwood, Saltshore, Reedwater) brings home 2 + tier stone from tumbled field walls along the road (3 to 4 a trip), so the town keeps growing; hills, ruins and mountains still give far more (12-16 a trip). `FIELD_STONE` and `FIELD_STONE_RING` in `sim/expedition.ts`.
 
+**Traits and signatures do what the card says (phase 5a):** until now a hero's trait and signature ability were only words on the card. Now all 58 heroes have both, as plain data in `core/data/traits.ts` (the card's text is written from the same table), read by the fight code in `sim/expedition.ts` and `sim/signatures.ts`.
+
+- **Traits are always on.** A few of the kinds:
+  - *The hero's own fighting:* Ssiv's Venom (a quarter of every hit again as poison over 4 seconds), Briar's Ambusher (the first strike of every fight deals double damage), Wren's Bone arrows (ignore half the target's armor), Nyx's Blink (dodges the first hit of each fight), Hollis's Deathless (survives one killing blow per trip), Brannoc's Stubborn (15% less damage below half health), Embermaw's Living furnace (burns whoever strikes him in melee).
+  - *Healing:* Sylwen's heals keep mending, Oss's wash over allies beside the one healed, Solenne's burn the nearest undead, Yssa's harden the skin for 3 seconds.
+  - *The party, while the hero stands:* Varra's Shield wall (front row takes 10% less), Hilda's Rune-ward (allies near her), Lumen's Hymn (everyone 5% less), Edric's Chivalry (he takes a quarter of every blow aimed at the most hurt ally).
+  - *The whole trip:* Tamsin's Marching song (10% faster on the road), Gorm's War drums (6% faster attacks), Rowan's Light touch (+20% gold from chests), Selune's Dreamward (no hesitating, no fleeing, low morale costs nothing), Lyra's Keen eyes (always spots ambushes, trapped chests and mimics), Runa's Rune-lit (the Guildmaster's mana returns 25% faster), Quill's Tide-eyed (one more chest by the water).
+  - *Tricks:* Pip's Mischief turns one enemy on its own side for 3 seconds as each fight starts; Ixa's spells drag enemies together; Morrow raises fallen foes like a Necromancer.
+  - Beastmasters' traits are about their animals, Necromancers' about the dead they raise. (The six that already worked moved into the table.)
+- **Signatures unlock at 3★**, grow by a quarter at 4★, and by half at 6★ (a Legendary's last star). The hero uses it without being told: when its moment has come (any fight; two or more foes or a big one; the hero is hurt; an ally is hurt; the party is hurt; an ally is down), its cooldown has run out (14 to 40 seconds, kept from fight to fight) and, for a strike, someone is in reach. It takes the place of one ordinary attack or heal. All of them are put together from the same few pieces:
+  - a strike on the target, the biggest foe, the weakest or someone in their back line (some appear beside it first), on everything near the target or around the hero, or a volley at several;
+  - what it leaves: a slow, roots, a stun (bosses shake it off twice as fast), poison or fire, a mark (30% more damage from everyone), a small foe finished outright, foes dragged together, foes fooled into fighting for the party, or foes forced to attack the hero;
+  - for the party: a heal (once, or over 6 seconds), a shield, less damage taken for a few seconds, +25% damage, haste, no fear, allies called to fight for a while, one knocked-out ally sung back up (once a trip), a little stolen gold or mana.
+
+  The starters': **Brannoc: Stand Firm** (hurt: foes nearby must attack him for 3 s while he takes 20% less), **Ssiv: Venom Ambush** (appears behind the biggest foe: 150% damage and as much again as poison), **Lyra: Hunter's Mark** (120% to the biggest foe, which then takes 30% more from everyone for 5 s), **Elowen: Starfall** (80% to the target and every foe near it, more at night), **Mirela: Lantern Prayer** (the party is hurt: everyone healed for 80% of a normal heal).
+- **On screen:** the hero window's Signature line says what it does at the hero's rank (the numbers are written from the data) and when it grows. On the Watch screen the hero calls it out, a ring flashes where it lands (gold for strikes, green for heals, blue for guards, pink for songs, violet for dark arts), and the chronicle names it once per hero per trip. New marks on units: stars round a stunned head, drops or flames for poison and fire, green motes for mending, a pale arc for a guard, a red reticle on a marked foe, a violet swirl on a fooled one.
+- **Replays stay exact:** everything is decided from the trip's own state and dice. A kill by a fooled monster counts for the party; a brawl's kills still don't. At a fortress nobody strikes across the wall or up at the towers with a signature, and nobody appears behind the lines.
+- **Balance** (80 trips each, no spells; "home" = didn't retreat):
+
+  | Party | Without either | With traits | With traits and signatures |
+  | --- | --- | --- | --- |
+  | Starters, 1★, near town (Greenhollow, Brackenwood, the Old Watchtower) | 98-100% home | 99-100% home | (no signatures below 3★) |
+  | Starters, 3★, level 14, at Stormcliff (tier 4, well under strength) | 30% home | 39% | 49% |
+  | Varra, Kragga, Grimgar, Ashka, Seraphiel, 3★, level 13, at Stormcliff | 56% home | 86% | 99% |
+
+  For the starters that is worth about three hero levels (the same party without either comes home 33% of the time at level 16 and 57% at level 18); a party picked to fit together gets a good deal more out of it, which is the point of the design ("how well they fit together matters more than their raw power"), and the one to watch if the middle game turns out too easy. The first hours don't change. Power and the Map's recommendations still count only stats and gear, so they are a little on the safe side for parties with good traits and three stars.
+- Tests: `tests/traits.test.ts` (every hero has both, in plain words; each kind of trait; signatures locked below 3★, used above, replayed exactly; a printed comparison).
+
 **New card art (phase 3r):** every card is redrawn in the style of the final card design (Brannoc's card in the concept canvas).
 
 - **Frames by tribe material:** Ironroot iron, Freeholder oak and brass, Thornkin bark, Ashborn obsidian with ember edges, Fenfolk verdigris, Moonveil moon-silver, Dawnwings white gold and Hollowed bone. Each has rivets, corner brackets, a name plate, the tribe's emblem, a class badge, a rarity ribbon and a parchment panel. Epic and Legendary cards get gems and a glow; Legendary cards add a foil sheen.

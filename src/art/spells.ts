@@ -26,6 +26,8 @@ export const SPELL_COLOR: Record<string, number> = {
   heal_rain: 0x9fe0b0, lightning: 0xfff3a0, reveal: 0xffe9a3, haste: 0xffd36a, entangle: 0x7fbe5a, frost: 0xbfe8ff,
   ward: 0xfff6d8, fireball: 0xff8a3c, barrier: 0xd8cfb8, rally: 0xf08a5a, meteor: 0xff6a2a, second_wind: 0xfff3c4,
   keg: 0xffa040,
+  // Heroes' signature abilities, by kind (data/traits).
+  sig_strike: 0xffc24a, sig_heal: 0x9fe0b0, sig_guard: 0xa8c8e8, sig_song: 0xf0a8d8, sig_dark: 0xa07ad8,
 };
 
 export function spellIcon(id: string, size = 32): string {

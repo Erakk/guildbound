@@ -304,8 +304,10 @@ function ambushStep(sim: Sim, e: Encounter) {
   e.state = 'done';
   const g = sim.groups[e.groups[0]];
   const party = liveParty(sim);
-  const spotter = party.find((u) => u.heroClass === 'ranger') ?? party.find((u) => u.heroClass === 'rogue' || u.heroClass === 'beastmaster');
-  const spotted = !!spotter && sim.rng.chance(spotter.heroClass === 'ranger' ? 0.7 : 0.5);
+  // Keen eyes (a trait) always see it coming; otherwise a Ranger, Rogue or Beastmaster may.
+  const keen = party.find((u) => u.id === sim.spotter);
+  const spotter = keen ?? party.find((u) => u.heroClass === 'ranger') ?? party.find((u) => u.heroClass === 'rogue' || u.heroClass === 'beastmaster');
+  const spotted = !!keen || (!!spotter && sim.rng.chance(spotter.heroClass === 'ranger' ? 0.7 : 0.5));
   const who = describe(sim, g.id);
   wake(sim, g);
   const foes = groupUnits(sim, g.id);

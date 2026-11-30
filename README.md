@@ -337,6 +337,12 @@ The party turns back later while underground, and climbs back up the stairs on t
 
 **Field stones near town:** in the first ring only the Watchtower ruins give stone, and Town Hall 2 needs 25. Now every trip to a first-ring area whose land gives no stone (Greenhollow, the Old Mill, Brackenwood, Saltshore, Reedwater) brings home 2 + tier stone from tumbled field walls along the road (3 to 4 a trip), so the town keeps growing; hills, ruins and mountains still give far more (12-16 a trip). `FIELD_STONE` and `FIELD_STONE_RING` in `sim/expedition.ts`.
 
+**Material icons (`src/art/materials.ts`, `src/ui/mat.ts`):** a material used to be a small square of colour next to its number, and in most lists only a word. Now each of the five has a drawn icon that reads by its shape: two logs for wood, cut blocks for stone, an ingot for iron, a tied bundle of leaves for herbs, a pegged-out pelt for hides. They are drawn in the style of the item icons (dark outline, flat fills) and checked at 14 and 16 px on the dark top bar and on parchment.
+
+- **One helper, every place:** `matIcon` and `matAmount` in `ui/mat.ts` draw the icon wherever a material appears: the top bar, building and gear costs (the Builders' Ledger, a building's panel, the smithies, the Market's jewelry), the Market's materials, a hero's ascension needs, the Embassy's costs, a supply contract on the quest board, and the trip report.
+- **With or without the word:** the top bar and the cost lines show the icon and the number only, so a cost matches the count above it at a glance and a line of four costs stays on one row; hovering gives the name (in a cost, also how many are needed and how many the guild has). Everywhere else the name stands beside the icon.
+- **Top bar:** the materials chip is a little wider than before, so below 1400 px the chips sit closer and drop their labels ("Gold"), as they already did below 1250 px.
+
 **The whole hexagon selects its area:** selecting an area on the Map did not always register. An explored area's tile is scenery painted over open ground, and only the scenery, the name plate and the badges answered a click: on Greenhollow four clicks in ten landed on nothing, on the Goblin Warrens more than half. (Unscouted tiles, which are painted all over, always worked.)
 
 - The Map now works out which tile the pointer is in from where it is (`hexAt` in `ui/hexgrid.ts`), not from what is painted under it. Every spot of a hexagon counts, and the thin gaps between tiles belong to the nearer one.

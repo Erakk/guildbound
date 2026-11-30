@@ -3,20 +3,22 @@
 
 import { HERO_BY_ID, TRIBE_NAMES } from '../../core/data/heroes';
 import { ITEM_BY_ID } from '../../core/data/items';
-import { MATERIAL_NAMES } from '../../core/data/buildings';
 import { REGION_BY_ID } from '../../core/data/world';
 import * as emb from '../../core/embassy';
-import type { Cost, Tribe } from '../../core/types';
+import type { Cost, Material, Tribe } from '../../core/types';
 import type { App, Screen } from '../app';
 import { h, setChildren } from '../dom';
+import { matList } from '../mat';
 
 const TRIBE_COLOR: Record<Tribe, [string, string]> = {
   freeholders: ['#E7D9A4', '#9CB25E'], thornkin: ['#C4D49C', '#4F7A3A'], ironroot: ['#B7C0CA', '#5E646B'], ashborn: ['#E9A272', '#7A3A28'],
   fenfolk: ['#A9C8B8', '#3E6E5E'], moonveil: ['#9C8AC0', '#2E2846'], dawnwings: ['#FFF1C4', '#E0B45A'], hollowed: ['#6E6888', '#24202E'],
 };
 
-function costText(c: Cost): string {
-  return Object.entries(c).filter(([, v]) => v).map(([k, v]) => (k === 'gold' ? `${v} gold` : `${v} ${(MATERIAL_NAMES as Record<string, string>)[k]?.toLowerCase() ?? k}`)).join(', ');
+/** A cost as part of a sentence: "200 gold, [logs] 20 wood, [blocks] 10 stone". */
+function costParts(c: Cost): (HTMLElement | string)[] {
+  const mats = matList(Object.entries(c).filter(([k, v]) => k !== 'gold' && v) as [Material, number][], 14);
+  return c.gold ? [`${c.gold} gold`, ...(mats.length ? [', ', ...mats] : [])] : mats;
 }
 
 function standing(rep: number): string {
@@ -40,7 +42,7 @@ export function embassyScreen(app: App): Screen {
       if (!emb.embassyOpen(s, t)) {
         const block = emb.openBlock(s, t);
         return h('div.panel.col.emb-card.closed', head,
-          h('p.dim', { style: { fontSize: '13px', margin: '0' } }, `You have ${kin} ${name} hero${kin === 1 ? '' : 'es'}. Opening their embassy costs ${costText(emb.embassyCost(s, t))}.`),
+          h('p.dim', { style: { fontSize: '13px', margin: '0' } }, `You have ${kin} ${name} hero${kin === 1 ? '' : 'es'}. Opening their embassy costs `, costParts(emb.embassyCost(s, t)), '.'),
           h('button.btn.small', { disabled: !!block, title: block ?? '', onclick: () => { app.game.openEmbassy(t); render(); } }, 'Open the embassy'),
           block && block !== 'Not enough gold or materials.' ? h('span.dim', { style: { fontSize: '12px' } }, block) : null);
       }
@@ -64,7 +66,7 @@ export function embassyScreen(app: App): Screen {
         h('div.row', { style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid #4a3626', paddingTop: '8px' } },
           h('div.grow.col', { style: { gap: '1px' } }, h('b', { style: { fontSize: '13px' } }, gear.name),
             h('span.dim', { style: { fontSize: '12px' } }, gear.lore ?? ''),
-            h('span.dim', { style: { fontSize: '12px' } }, gearBlock && gearBlock.startsWith('Teaches') ? gearBlock : `Costs ${costText(emb.gearCost(t, s))}.`)),
+            h('span.dim', { style: { fontSize: '12px' } }, gearBlock && gearBlock.startsWith('Teaches') ? gearBlock : ['Costs ', costParts(emb.gearCost(t, s)), '.'])),
           h('button.btn.small', { disabled: !!gearBlock, title: gearBlock ?? '', onclick: () => { app.game.craftTribeGear(t); render(); } }, 'Craft')));
     };
     setChildren(el,

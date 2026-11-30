@@ -1,4 +1,3 @@
-import { MATERIAL_NAMES } from '../core/data/buildings';
 import { ITEM_BY_ID } from '../core/data/items';
 import { PACKS, PACK_TYPES, type PackType } from '../core/data/packs';
 import { REGION_BY_ID } from '../core/data/world';
@@ -8,7 +7,8 @@ import type { App } from './app';
 import { modal } from './app';
 import { heroCard } from './card';
 import { holdGain, holdNeed, holdOf, secured } from '../core/hold';
-import type { ExpeditionReport } from '../core/types';
+import { MATERIALS, type ExpeditionReport } from '../core/types';
+import { matList } from './mat';
 import { heroDetail } from './screens/heroes';
 import { h, setChildren } from './dom';
 import { GOAL_INFO } from '../core/sim/encounters';
@@ -98,13 +98,13 @@ export function showReport(app: App, id?: number) {
 }
 
 function lootLine(r: { materials: Record<string, number | undefined>; items: string[]; pieces?: Partial<Record<PackType, number>>; chestCards: number; shards?: number }): HTMLElement | null {
-  const mats = Object.entries(r.materials).filter(([, n]) => (n ?? 0) > 0).map(([m, n]) => `${n} ${MATERIAL_NAMES[m as keyof typeof MATERIAL_NAMES].toLowerCase()}`);
+  const mats = MATERIALS.filter((m) => (r.materials[m] ?? 0) > 0).map((m): [typeof m, number] => [m, r.materials[m]!]);
   const items = r.items.map((id) => ITEM_BY_ID[id]?.name).filter(Boolean);
   const pieces = PACK_TYPES.filter((t) => (r.pieces?.[t] ?? 0) > 0).map((t) => `${r.pieces![t]} ${PACKS[t].name}`);
   if (r.chestCards) pieces.push('a sealed chest (a whole Recruit Pack)');
   if (!mats.length && !items.length && !pieces.length && !r.shards) return null;
   const lines: (HTMLElement | string)[][] = [];
-  if (mats.length) lines.push([h('b', 'Materials: '), mats.join(', ')]);
+  if (mats.length) lines.push([h('b', 'Materials: '), ...matList(mats, 18)]);
   if (items.length) lines.push([h('b', 'Found: '), items.join(', ')]);
   if (pieces.length) lines.push([h('b', 'Pack pieces: '), pieces.join(', ')]);
   if (r.shards) lines.push([h('b', { style: { color: '#3e5a8e' } }, 'Starshards: '), `${r.shards} (they awaken heroes past their star cap)`]);

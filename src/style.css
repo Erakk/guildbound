@@ -242,9 +242,18 @@ p { margin: 0; line-height: 1.45; }
 .bldg { width: 100%; height: 120px; justify-content: center; }
 .bldg svg { width: auto; height: 120px; }
 .res .mat { color: var(--text-soft); font-size: 13px; }
+/* A material's drawn icon (ui/mat.ts), alone or with its amount. It sits on the text line like a letter. */
+.mat-ico { display: inline-flex; flex: none; vertical-align: -0.2em; }
+.mat-ico svg { display: block; }
+.mat-n { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; vertical-align: bottom; }
 
 /* ---- Narrower windows: keep the top bar on one line ---- */
 .topbar { overflow: hidden; }
+/* The materials chip holds five drawn icons, so the chips close up and drop their labels a little sooner. */
+@media (max-width: 1400px) {
+  .res { gap: 10px; }
+  .res .lbl { display: none; }
+}
 @media (max-width: 1250px) {
   .topbar { gap: 10px; padding: 0 10px; }
   .topbar .brand { display: none; }
@@ -406,7 +415,8 @@ h2 { text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4); }
 .medal.active .medal-lbl { color: var(--gold-bright); }
 .medal .badge { top: 0; right: 8px; }
 .res .item { background: rgba(0, 0, 0, 0.22); padding: 4px 10px; border-radius: 14px; border: 1px solid rgba(201, 162, 74, 0.25); }
-.res .item.mat { padding: 4px 10px 4px 2px; }
+.res .item.mat { gap: 9px; font-weight: 700; }
+.res .item.mat .mat-n { gap: 3px; }
 
 /* ---- A room in town: where you are, and the way back out ---- */
 .place-bar {
@@ -796,7 +806,7 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
   .res { margin-left: 0; flex: 1; min-width: 0; overflow-x: auto; gap: 6px; font-size: 13px; padding: 2px 0; scrollbar-width: none; }
   .res::-webkit-scrollbar { display: none; }
   .res .item { padding: 3px 8px; white-space: nowrap; flex: none; }
-  .res .item.mat { padding: 3px 8px 3px 0; }
+  .res .item.mat { gap: 8px; }
   .res .lbl { display: none; }
   .exp-chip { padding: 5px 9px; font-size: 12.5px; flex: none; }
 

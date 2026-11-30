@@ -9,6 +9,7 @@ import { MAX_PARTIES, PARTY_NAMES, PARTY_UNLOCK, partyHeroes } from '../../core/
 import type { App, Screen } from '../app';
 import { heroCard } from '../card';
 import { fmtTime, h, setChildren } from '../dom';
+import { matIcon } from '../mat';
 import { showReport } from '../report';
 import { unlocked as isOpen, type Feature } from '../../core/unlocks';
 import { packTypesShown } from './packs';
@@ -117,7 +118,7 @@ export function guildScreen(app: App): Screen {
       h('div.row', { style: { alignItems: 'baseline' } }, h('div.section-title.grow', { style: { margin: '0' } }, 'QUEST BOARD'), h('span.dim', { style: { fontSize: '13px' } }, `${q.done} contracts done`)),
       ...q.active.map((c) => h('div.quest',
         h('div.col.grow', { style: { gap: '4px' } },
-          h('b', c.title), h('span.muted', { style: { fontSize: '14px' } }, c.text),
+          h('b', c.material ? [matIcon(c.material, 18), ' '] : null, c.title), h('span.muted', { style: { fontSize: '14px' } }, c.text),
           c.need > 1 ? h('div.row', { style: { gap: '8px', alignItems: 'center' } }, h('div.bar', { style: { width: '200px' } }, h('i', { style: { width: `${(100 * c.progress) / c.need}%` } })), h('span.dim', { style: { fontSize: '12px' } }, `${c.progress} / ${c.need}`)) : null),
         h('span.reward', `Reward: ${rewardText(c.reward)}`),
         h('button.btn.secondary.small', { title: 'Drop this contract; a new one is posted later', onclick: () => app.game.abandonQuest(c.id) }, 'Drop'))),

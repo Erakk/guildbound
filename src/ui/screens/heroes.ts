@@ -2,7 +2,6 @@ import { CLASS_NAMES, CLASS_TEXT, HERO_BY_ID, PERSONALITY_TEXT, TRIBE_NAMES } fr
 import { ascendBlock, ascendCost, AWAKEN_COST, awakenBlock, canAscend, def, levelCap, MAX_AWAKENING, maxStars, power, signatureRank, stats, xpToNext } from '../../core/heroes';
 import { SIG_STARS, SIGNATURES, signatureEffect } from '../../core/data/traits';
 import type { GameState, Material } from '../../core/types';
-import { MATERIAL_NAMES } from '../../core/data/buildings';
 import type { HeroInstance, Rarity } from '../../core/types';
 import type { App, Screen } from '../app';
 import { modal } from '../app';
@@ -15,6 +14,7 @@ import { defCard } from '../card';
 import { gearDefs, healCost, heroStrength, isWounded } from '../../core/town';
 import { heroCombat } from '../../core/sim/expedition';
 import { h, setChildren } from '../dom';
+import { matAmount } from '../mat';
 import { unlocked } from '../../core/unlocks';
 import { currentStep } from '../../core/tutorial';
 import { CLASS_EDGE } from '../../core/briefing';
@@ -47,12 +47,16 @@ function ascendPanel(app: App, hero: HeroInstance, render: () => void): HTMLElem
   const cost = ascendCost(hero);
   const head = h('div', stars(hero.stars, maxStars(hero)));
   if (!cost) return h('div.panel', head, h('div.dim', { style: { fontSize: '14px' } }, 'Maximum stars reached.'));
-  const need = (ok: boolean, text: string, title = '') => h(`span.asc-need${ok ? '.ok' : ''}`, { title }, ok ? '✓ ' : '', text);
+  const need = (ok: boolean, text: string | HTMLElement, title = '') => h(`span.asc-need${ok ? '.ok' : ''}`, { title }, ok ? '✓ ' : '', text);
   const items = [
     need(hero.copies >= cost.copies, `${hero.copies} / ${cost.copies} cop${cost.copies === 1 ? 'y' : 'ies'}`, 'Duplicates from packs count.'),
     need(hero.level >= cost.level, `Level ${cost.level}${hero.level < cost.level ? ` (now ${hero.level})` : ''}`, 'Training: experience from expeditions and Novice Pack drills.'),
     need(s.gold >= cost.gold, `${cost.gold.toLocaleString()} gold`),
-    ...Object.entries(cost.materials).map(([m, n]) => need(s.materials[m as Material] >= n!, `${n} ${MATERIAL_NAMES[m as Material].toLowerCase()}${s.materials[m as Material] < n! ? ` (have ${s.materials[m as Material]})` : ''}`, `${TRIBE_NAMES[def(hero).tribe]} heroes ascend with the materials of their homeland. The Market sells them.`)),
+    ...Object.entries(cost.materials).map(([m, n]) => {
+      const have = s.materials[m as Material];
+      const why = `${TRIBE_NAMES[def(hero).tribe]} heroes ascend with the materials of their homeland. The Market sells them.`;
+      return need(have >= n!, matAmount(m as Material, n!, { size: 14, note: have < n! ? `(have ${have})` : '', title: why }), why);
+    }),
     cost.essence ? need(s.essence >= cost.essence, `${cost.essence} Essence${s.essence < cost.essence ? ` (have ${s.essence})` : ''}`, 'Essence comes from copies a hero no longer needs.') : null,
     cost.shards ? need(s.shards >= cost.shards, `${cost.shards} Starshards${s.shards < cost.shards ? ` (have ${s.shards})` : ''}`, 'Starshards come from the Deep Marches.') : null,
   ];

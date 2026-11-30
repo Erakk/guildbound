@@ -25,13 +25,14 @@ import { currentStep, stepScreen, TUTORIAL } from '../../core/tutorial';
 import { plotOpen, unlocked } from '../../core/unlocks';
 import { modal } from '../app';
 import { fmtTime, h, setChildren, svgEl } from '../dom';
+import { matAmount, matIcon } from '../mat';
 
 export function costLine(app: App, cost: Cost): HTMLElement {
   const s = app.game.state;
   return h('span.cost', town.costEntries(cost).map(([k, v]) => {
     const have = k === 'gold' ? s.gold : s.materials[k as Material];
     return h('span', { style: { color: have >= v ? '#cdbb97' : '#e07a6a', marginRight: '10px', whiteSpace: 'nowrap' } },
-      `${v} ${k === 'gold' ? 'gold' : MATERIAL_NAMES[k as Material].toLowerCase()}`);
+      k === 'gold' ? `${v} gold` : matAmount(k as Material, v, { name: false, title: `${MATERIAL_NAMES[k as Material]}: ${v} needed, you have ${have}` }));
   }));
 }
 
@@ -615,7 +616,7 @@ export function marketModal(app: App) {
       h('div.row', { style: { alignItems: 'baseline' } }, h('h2.grow', 'Market'), h('span.muted', `${s.gold} gold`)),
       h('div.section-title', 'MATERIALS'),
       h('div', MATERIALS.map((m) => h('div.row', { style: { alignItems: 'center', gap: '10px', padding: '6px 0' } },
-        h('b', { style: { width: '80px' } }, MATERIAL_NAMES[m]), h('span.dim', { style: { width: '60px' } }, `have ${s.materials[m]}`),
+        matIcon(m, 22), h('b', { style: { width: '62px' } }, MATERIAL_NAMES[m]), h('span.dim', { style: { width: '60px' } }, `have ${s.materials[m]}`),
         h('button.btn.secondary.small', { disabled: s.materials[m] < 5, onclick: () => { app.game.sellMaterial(m, 5); render(); } }, `Sell 5 (+${Math.round(5 * ({ wood: 2, stone: 3, iron: 6, herbs: 4, hides: 4 }[m]) * rate)}g)`),
         h('button.btn.secondary.small', { disabled: s.gold < town.buyMaterialPrice(s, m) * 5, onclick: () => { app.game.buyMaterial(m, 5); render(); } }, `Buy 5 (${town.buyMaterialPrice(s, m) * 5}g)`),
         h('button.btn.secondary.small', { disabled: s.gold < town.buyMaterialPrice(s, m) * 25, onclick: () => { app.game.buyMaterial(m, 25); render(); } }, `Buy 25 (${town.buyMaterialPrice(s, m) * 25}g)`)))),

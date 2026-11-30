@@ -24,6 +24,7 @@ import { MATERIAL_NAMES } from '../core/data/buildings';
 import { tavernPackReady } from '../core/town';
 import { totalPacksReady } from '../core/packs';
 import { MATERIALS } from '../core/types';
+import { matAmount } from './mat';
 import { foundingOverlay } from './screens/founding';
 
 export type ScreenName = 'guild' | 'town' | 'heroes' | 'party' | 'packs' | 'spells' | 'achievements' | 'map' | 'expedition' | 'embassy';
@@ -340,7 +341,7 @@ export class App {
         h('span.item', h('span.coin'), h('span.num', s.gold.toLocaleString()), h('span.lbl', 'Gold')),
         // Materials appear as the guild starts collecting them: only the ones it has had so far.
         open('materials') ? h('span.item.mat', { title: MATERIALS.map((m) => `${MATERIAL_NAMES[m]} ${s.materials[m]}`).join(', ') },
-          MATERIALS.filter((m) => s.materials[m] > 0 || s.tripsCompleted >= 4).map((m) => h('span', { style: { marginLeft: '8px' }, title: MATERIAL_NAMES[m] }, h('span', { style: { color: MAT_COLOR[m], fontWeight: '700' } }, '■ '), String(s.materials[m])))) : null,
+          MATERIALS.filter((m) => s.materials[m] > 0 || s.tripsCompleted >= 4).map((m) => matAmount(m, s.materials[m], { name: false }))) : null,
         s.essence ? h('span.item', { title: `Essence: ${s.essence}` }, h('span', { style: { color: '#c9a0ff' } }, '◆'), h('span.num', s.essence), h('span.lbl', 'Essence')) : null,
         s.shards ? h('span.item', { title: `Starshards: ${s.shards} (they awaken heroes past their star cap)` }, h('span', { style: { color: '#b9d8ff' } }, '✦'), h('span.num', s.shards), h('span.lbl', 'Starshards')) : null,
       ),
@@ -378,8 +379,6 @@ function clock(now: number): HTMLElement {
     h('span', { style: { color: t === 'night' ? '#9ec3f0' : '#f1d27a' } }, `${TIME_TEXT[t].icon} ${mins}m`),
     h('span', { style: { marginLeft: '6px', color: '#c8b8a0' } }, SEASON_TEXT[sn].icon));
 }
-
-const MAT_COLOR = { wood: '#b07a45', stone: '#a99c7e', iron: '#9aa1a8', herbs: '#7fa35a', hides: '#c08a5a' } as const;
 
 export function modal(content: HTMLElement, onClose?: () => void): () => void {
   const back = h('div.modal-back');

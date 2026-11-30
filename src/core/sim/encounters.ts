@@ -1012,10 +1012,16 @@ export interface RoadNode {
   choice?: { take: string; skip: string };
   /** Already decided (by whom it doesn't matter): no more waypoints. */
   decided?: boolean;
-  /** A crossroads: its two ways, the safer first; which the Captain leans to ('take': the bolder; null: torn); and what tips it. */
-  ways?: [WayInfo, WayInfo];
-  lean?: 'take' | 'skip' | null;
+  /**
+   * A crossroads or the heart's door: the ways to choose from, the least dangerous first; which one the
+   * Captain leans to (null: torn); which one the Guildmaster has marked; and what tips the Captain.
+   */
+  ways?: WayInfo[];
+  lean?: number | null;
+  marked?: number | null;
   why?: LeanWhy;
+  /** One waypoint button for each way: its label, and what a click sends. */
+  options?: { label: string; choice: 'take' | 'skip'; way?: number }[];
   /** The heart's door: the line saying what the Captain means to do there, and why (in place of the crossroads' one). */
   who?: string;
 }
@@ -1030,13 +1036,19 @@ export function roadAhead(sim: Sim, max = 6): RoadNode[] {
       const title = c.story ? STORY_PLATE[c.story].title : CHEST_TITLE_SHORT[c.kind ?? 'chest'];
       nodes.push({ key: `fork:${f.id}`, at: f.at, icon: '✦', title: c.kind === 'crate' ? title : `${title} (guarded)`, choice: { take: 'Go for it', skip: 'Leave it' }, decided: f.decided != null });
     } else if (f.ways) {
-      // A crossroads: both ways, what each risks and holds, and which the Captain leans to.
+      // A crossroads: every way, what each risks and holds, and which the Captain leans to.
       // (A tribe's secret way is always taken, so there is nothing to mark.)
-      const safe = wayInfo(f.ways[0]);
-      const bold = wayInfo(f.ways[1]);
+      const infos = f.ways.map((w) => wayInfo(w));
       const secret = !(f.kind in WAY_INFO);
       const lean = captainLean(sim, f);
-      nodes.push({ key: `fork:${f.id}`, at: f.at, icon: '↗', title: 'A crossroads', choice: secret ? undefined : { take: bold.short, skip: safe.short }, decided: f.decided != null, ways: [safe, bold], lean: lean.way, why: lean.why });
+      const key = `fork:${f.id}`;
+      const old = sim.waypoints[key];
+      const marked = sim.wayPicks[key] ?? (old === 'skip' ? 0 : old === 'take' ? f.ways.length - 1 : null);
+      nodes.push({
+        key, at: f.at, icon: '↗', title: f.ways.length === 3 ? 'A crossroads: three ways' : 'A crossroads', decided: f.decided != null,
+        ways: infos, lean: lean.way, marked, why: lean.why,
+        options: secret ? undefined : infos.map((w, i) => ({ label: w.short, choice: 'take' as const, way: i })),
+      });
     }
   }
   for (const e of sim.encounters) {
@@ -1058,12 +1070,14 @@ export function roadAhead(sim: Sim, max = 6): RoadNode[] {
     if (!h.decided) {
       const lean = heartLean(sim);
       nodes.push({
-        key: 'heart', at: h.at, icon: '♜', title: `The heart: ${h.place}`, choice: { take: 'Go in', skip: 'Turn back' }, decided: false,
+        key: 'heart', at: h.at, icon: '♜', title: `The heart: ${h.place}`, decided: false,
+        options: [{ label: 'Turn back', choice: 'skip' }, { label: 'Go in', choice: 'take' }],
+        marked: sim.waypoints.heart === 'take' ? 1 : sim.waypoints.heart === 'skip' ? 0 : null,
         ways: [
           { name: 'Turn for home', short: 'Turn back', danger: 0, risk: 'Safe', gain: 'home with what the party carries' },
           { name: `Go into ${h.place}`, short: 'Go in', danger: 3, risk: `${heartTitle({ place: h.keeper })} and the guards`, gain: 'the heart\'s hoard, the best there is here' },
         ],
-        lean: lean.way, who: heartForecast(sim),
+        lean: lean.way === 'take' ? 1 : lean.way === 'skip' ? 0 : null, who: heartForecast(sim),
       });
     } else if (h.decided === 'take' && !h.taken) {
       nodes.push({ key: 'heart', at: sim.pathLen[sim.pathLen.length - 1], icon: '♜', title: `${heartTitle(h)}: ${h.keeper} and the hoard`, decided: true });

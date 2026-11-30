@@ -229,17 +229,18 @@ describe('formation', () => {
 });
 
 describe('personalities and crossroads', () => {
-  it('weighs the two ways of a crossroads by personality and orders', async () => {
-    const { heroForkOpinion, ordersForkScore } = await import('../src/core/sim/expedition');
+  it('weighs the ways of a crossroads by personality and orders', async () => {
+    const { heroWayOpinion, ordersWayScore } = await import('../src/core/sim/expedition');
     const u = (personality: string, grudge?: string) => ({ personality, grudge }) as never;
-    // A crossroads between the plain road and a bolder way: above zero means the bolder way.
-    const fork = (kind: string, family?: string) => ({ kind, family, ways: [{ kind: 'road' }, { kind, family }] }) as never;
-    expect(heroForkOpinion(u('curious'), fork('ruins'), false)).toBeGreaterThan(0);
-    expect(heroForkOpinion(u('cowardly'), fork('camp'), false)).toBeLessThan(0);
-    expect(heroForkOpinion(u('steady', 'Goblins'), fork('camp', 'Goblins'), false)).toBeGreaterThan(0);
-    expect(heroForkOpinion(u('reckless'), fork('camp'), true)).toBeLessThan(heroForkOpinion(u('reckless'), fork('camp'), false));
-    expect(ordersForkScore({ focus: 'hunt', stance: 'bold', retreatAtPct: 30 }, fork('camp'))).toBeGreaterThan(
-      ordersForkScore({ focus: 'explore', stance: 'cautious', retreatAtPct: 30 }, fork('camp')));
+    // How much more a hero likes a way than the plain road: above zero means they would take it.
+    const over = (who: never, kind: string, hurt = false, family?: string) =>
+      heroWayOpinion(who, { kind, family } as never, hurt) - heroWayOpinion(who, { kind: 'road' } as never, hurt);
+    expect(over(u('curious'), 'ruins')).toBeGreaterThan(0);
+    expect(over(u('cowardly'), 'camp')).toBeLessThan(0);
+    expect(over(u('steady', 'Goblins'), 'camp', false, 'Goblins')).toBeGreaterThan(0);
+    expect(over(u('reckless'), 'camp', true)).toBeLessThan(over(u('reckless'), 'camp'));
+    expect(ordersWayScore({ focus: 'hunt', stance: 'bold', retreatAtPct: 30 }, 'camp')).toBeGreaterThan(
+      ordersWayScore({ focus: 'explore', stance: 'cautious', retreatAtPct: 30 }, 'camp'));
   });
 
   it('makes crossroads decisions and tells personality stories', async () => {

@@ -63,7 +63,7 @@ export function expeditionScreen(app: App): Screen {
     const sim = game.sim;
     if (!sim) return;
     const nodes = roadAhead(sim, 5);
-    const sig = nodes.map((n) => `${n.key}:${n.decided ? 1 : 0}:${sim.waypoints[n.key] ?? ''}:${n.lean ?? ''}:${n.why ?? ''}:${n.who ?? ''}`).join('|');
+    const sig = nodes.map((n) => `${n.key}:${n.decided ? 1 : 0}:${sim.waypoints[n.key] ?? ''}:${n.lean ?? ''}:${n.marked ?? ''}:${n.why ?? ''}:${n.who ?? ''}`).join('|');
     if (sig === roadSig) return;
     roadSig = sig;
     roadBox.style.display = nodes.length ? '' : 'none';
@@ -75,32 +75,37 @@ export function expeditionScreen(app: App): Screen {
           title: tip,
           onclick: () => game.input({ kind: 'route', key: n.key, choice: v }),
         }, label);
-        // A crossroads: both ways, what each risks and holds, and who will choose.
+        // A crossroads (or the heart's door): every way, what each risks and holds, and who will choose.
         const captain = sim.units.find((u) => u.id === sim.captainId && u.alive) ?? sim.units.find((u) => u.side === 'hero' && u.alive && !u.pet && !u.minion && !u.freed);
-        const going = wp ?? n.lean ?? null;
+        const marked = n.marked ?? null;
+        const going = marked ?? n.lean ?? null;
         const cap = captain?.name ?? 'The Captain';
-        const leanWay = n.ways && n.lean ? n.ways[n.lean === 'take' ? 1 : 0].name.toLowerCase() : '';
+        const leanWay = n.ways && n.lean != null ? n.ways[n.lean].name.toLowerCase() : '';
         // Who will choose, and what tips it: the Captain's nature, the others' mood, or the orders.
-        const who = n.who ? n.who : !n.lean ? `${cap} is torn here: it could go either way.`
+        const who = n.who ? n.who : n.lean == null ? `${cap} is torn here: it could go either way.`
           : n.why === 'party' ? `The others are talking ${cap} round: ${leanWay}.`
             : n.why === 'orders' ? `${cap} follows your orders: ${leanWay}.`
-            : n.why === 'grudge' ? `${cap} has a score to settle: ${leanWay}.`
-              : `${cap} ${CROSSROADS_TEXT[captain?.personality ?? 'steady']}: ${leanWay}.`;
+              : n.why === 'grudge' ? `${cap} has a score to settle: ${leanWay}.`
+                : `${cap} ${CROSSROADS_TEXT[captain?.personality ?? 'steady']}: ${leanWay}.`;
         const ways = n.ways ? h('div.road-ways',
-          ...n.ways.map((w, wi) => h(`div.road-way.d${w.danger}${going === (wi === 1 ? 'take' : 'skip') ? '.going' : ''}`,
+          ...n.ways.map((w, wi) => h(`div.road-way.d${w.danger}${going === wi ? '.going' : ''}`,
             h('b', w.name), h('span', `${w.risk}: ${w.gain}`))),
-          n.decided ? null : h('div.road-who', wp
-            ? `Your waypoint: ${n.ways[wp === 'take' ? 1 : 0].name.toLowerCase()}.`
-            : n.choice ? who : 'Only they can find it, so they lead the way.')) : null;
+          n.decided ? null : h('div.road-who', marked != null
+            ? `Your waypoint: ${n.ways[marked].name.toLowerCase()}.`
+            : n.options ? who : 'Only they can find it, so they lead the way.')) : null;
+        // Waypoints: a button for each way (or for "do it" and "don't"), and one to leave it to the Captain.
+        const buttons = n.options
+          ? [...n.options.map((o, oi) => h(`button${marked === oi ? '.on' : ''}`, {
+            title: 'Your waypoint: the party goes this way',
+            onclick: () => game.input({ kind: 'route', key: n.key, choice: o.choice, way: o.way }),
+          }, o.label)),
+          h(`button${marked == null ? '.on' : ''}`, { title: "Leave it to the Captain's judgement", onclick: () => game.input({ kind: 'route', key: n.key, choice: null }) }, 'Captain')]
+          : n.choice ? [pick('take', n.choice.take, 'Your waypoint: the party will do this'), pick('skip', n.choice.skip, 'Your waypoint: the party will do this'), pick(null, 'Captain', "Leave it to the Captain's judgement")]
+            : null;
         return h(`div.road-row${i === 0 ? '.next' : ''}`,
           h('div.row', { style: { gap: '6px', alignItems: 'baseline' } }, h('span.road-icon', n.icon), h('span.grow', n.title)),
           ways,
-          n.choice && !n.decided && unlocked(game.state, 'waypoints') ? h('div.road-pick',
-            // (A crossroads lists its safer way first, so its buttons do too.)
-            ...(n.ways
-              ? [pick('skip', n.choice.skip, 'Your waypoint: the party goes this way'), pick('take', n.choice.take, 'Your waypoint: the party goes this way')]
-              : [pick('take', n.choice.take, 'Your waypoint: the party will do this'), pick('skip', n.choice.skip, 'Your waypoint: the party will do this')]),
-            pick(null, 'Captain', "Leave it to the Captain's judgement")) : null);
+          buttons && !n.decided && unlocked(game.state, 'waypoints') ? h('div.road-pick', ...buttons) : null);
       }));
   };
   // Blessings (common spells) running right now.

@@ -237,7 +237,7 @@ export type PlayerInput =
   /** Pull the lever by a dungeon's locked door. */
   | { tick: number; kind: 'lever' }
   /** A waypoint on the road ahead: which way at a crossroads ('take' the bolder, 'skip' for the safer), a chest, a brawl or a toll (null: the Captain decides). */
-  | { tick: number; kind: 'route'; key: string; choice: 'take' | 'skip' | null };
+  | { tick: number; kind: 'route'; key: string; choice: 'take' | 'skip' | null; way?: number };
 
 /** A party of five: who stands where, and who leads. */
 export interface Party {

@@ -293,17 +293,21 @@ export class ExpeditionView {
       }
       if (!f.ways || !f.end) continue;
       const infos = f.ways.map((w) => wayInfo(w));
-      // The signpost has an arm for each way, the upper arm for the way that runs above the other, and
-      // each arm is painted by how dangerous its way is (green is safe, red is a hard fight).
-      const order = f.ways[0].poi.y <= f.ways[1].poi.y ? [0, 1] : [1, 0];
+      // The signpost has an arm for each way (two or three), from the way that runs highest on the map down
+      // to the lowest, and each arm is painted by how dangerous its way is (green is safe, red is a hard fight).
+      const ways = f.ways;
+      const order = ways.map((_, i) => i).sort((a, b) => ways[a].poi.y - ways[b].poi.y);
       const sign = new Graphics();
       sign.position.set(f.x, f.y - 40);
-      sign.rect(-3, -34, 6, 40).fill(0x6e4a28).stroke({ width: 1.5, color: 0x2a1a10 });
-      sign.poly([-22, -32, 18, -32, 26, -25, 18, -18, -22, -18]).fill(DANGER_COLOR[infos[order[0]].danger]).stroke({ width: 1.5, color: 0x2a1a10 });
-      sign.poly([-22, -14, 18, -14, 26, -7, 18, 0, -22, 0]).fill(DANGER_COLOR[infos[order[1]].danger]).stroke({ width: 1.5, color: 0x2a1a10 });
+      const top = -34 - 18 * (order.length - 2);
+      sign.rect(-3, top, 6, 6 - top).fill(0x6e4a28).stroke({ width: 1.5, color: 0x2a1a10 });
+      order.forEach((wi, k) => {
+        const y = top + 2 + 18 * k;
+        sign.poly([-22, y, 18, y, 26, y + 7, 18, y + 14, -22, y + 14]).fill(DANGER_COLOR[infos[wi].danger]).stroke({ width: 1.5, color: 0x2a1a10 });
+      });
       this.ground.addChild(sign);
       const post = makePlate('A crossroads', order.map((i) => `${infos[i].name}: ${infos[i].risk.toLowerCase()}`).join('  ·  '));
-      post.position.set(f.x, f.y - 130);
+      post.position.set(f.x, f.y - 130 - 18 * (order.length - 2));
       this.fxLayer.addChild(post);
       this.hover([{ x: f.x, y: f.y - 60 }], 60, () => post);
       // What lies along each way stands just off the trail, on the outside of the bend, under its plate:
@@ -1661,6 +1665,24 @@ function drawSite(g: Graphics, kind: string) {
       g.roundRect(-10, -28, 20, 42, 8).fill(0xb4ad9c).stroke({ width: 2, color: 0x4e4a40 });
       g.rect(-5, -16, 10, 2).fill(0x6e6a5e);
       g.rect(-5, -10, 10, 2).fill(0x6e6a5e);
+      break;
+    case 'den':
+      // A great beast's den: a low cave mouth, claw marks, bones.
+      g.poly([-70, 16, -56, -30, -20, -58, 24, -62, 60, -34, 74, 16]).fill(0x7c766a).stroke({ width: 2.5, color: 0x2a2620 });
+      g.poly([-30, 16, -26, -18, -4, -36, 22, -22, 28, 16]).fill(0x14100c);
+      for (const x of [-52, -46, -40]) g.moveTo(x, -18).lineTo(x + 5, 4).stroke({ width: 2, color: 0x3a342c });
+      g.ellipse(46, 20, 9, 3).fill(0xe8dcc0);
+      g.circle(37, 20, 3).fill(0xe8dcc0);
+      g.circle(55, 20, 3).fill(0xe8dcc0);
+      break;
+    case 'vault':
+      // A sealed vault: a stone door set in a mound, with a rune over the lintel.
+      g.poly([-64, 16, -50, -34, -10, -58, 30, -56, 58, -30, 66, 16]).fill(0x6f8a52).stroke({ width: 2.5, color: 0x2a3a20 });
+      g.roundRect(-24, -38, 48, 54, 6).fill(0x8e8a7a).stroke({ width: 2.5, color: 0x3e3a34 });
+      g.moveTo(0, -38).lineTo(0, 16).stroke({ width: 2, color: 0x3e3a34 });
+      g.circle(-7, -8, 3).fill(0x3e3a34);
+      g.circle(7, -8, 3).fill(0x3e3a34);
+      g.circle(0, -48, 5).fill(0x9ec3f0).stroke({ width: 1.5, color: 0x3e5a7a });
       break;
     case 'lost':
       // The overgrown track: a thicket of brambles, and no telling what is under it.

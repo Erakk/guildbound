@@ -4,7 +4,7 @@
 //   1. A hamlet, once the area is secured: a welcome at the edge of the trail (+3% gold).
 //   2. A village, once its story is told or after 6 trips home: a trader by the road (+6% gold).
 //   3. A market town, after 12 trips home: villagers mark where the first monsters are, and the
-//      market's traders add a pack piece (+10% gold).
+//      market's traders add a pack piece on every other trip or so (+10% gold).
 // Leave trouble (goblins, gloom, warbands) sitting in an area with a settlement and it gets burned
 // back a step (a scar); clearing the trouble lets the people come back (the scar heals). While an area
 // is troubled, its people hide and the perks are off.
@@ -20,7 +20,7 @@ export const LIFE_PERK = [
   '',
   'A welcome at the edge of the trail: +3% gold.',
   'A trader sets up by the road every trip: +6% gold.',
-  'Villagers mark where the first monsters wait, and the market adds a pack piece: +10% gold.',
+  'Villagers mark where the first monsters wait, and the market now and then adds a pack piece: +10% gold.',
 ] as const;
 export const LIFE_GOLD = [1, 1.03, 1.06, 1.1];
 

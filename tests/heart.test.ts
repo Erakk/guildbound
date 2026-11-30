@@ -238,7 +238,8 @@ describe('the heart of an area', () => {
             left++;
             expect(g.cleared).toBe(false);
             expect(guards.every((u) => u.alive && u.hp === u.maxHp)).toBe(true);
-            expect(sim.chests[f.chestId!].taken).toBe(false);
+            // (A rival company on the road may still have emptied it.)
+            if (sim.event.kind !== 'rivals') expect(sim.chests[f.chestId!].taken).toBe(false);
           } else {
             gone++;
           }
@@ -258,10 +259,11 @@ describe('the heart of an area', () => {
     expect(first.find((n) => n.key === 'deep')!.title).toContain('The deep begins');
     const node = first.find((n) => n.key === 'heart')!;
     expect(node.title).toBe('The heart: the Robbers\' Roost');
-    expect(node.choice).toEqual({ take: 'Go in', skip: 'Turn back' });
+    expect(node.options).toEqual([{ label: 'Turn back', choice: 'skip' }, { label: 'Go in', choice: 'take' }]);
+    expect(node.marked).toBeNull();
     expect(node.ways!.map((w) => w.danger)).toEqual([0, 3]);
     expect(node.ways![1].risk).toBe('The Robber Chief and the guards');
-    expect(node.lean).toBe('take');
+    expect(node.lean).toBe(1);
     expect(node.who).toBe('Briar is reckless and will go in.');
     expect(heartForecast(make('oldmill', 'pip', 3))).toBe('Pip is cowardly and will turn back.');
     // Once in the deep its marker drops off the list; once inside, the list shows what is left to do there.

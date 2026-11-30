@@ -56,11 +56,16 @@ export const PACKS: Record<PackType, PackDef> = {
 /** What a piece is worth on the roll tables below (weights; 'none' = no piece). */
 export type PieceRoll = [PackType | 'none', number][];
 
+/** The weight of "no piece" in a chest, against 35 to 44 for a piece of some kind (10 in the meadows). */
+export const CHEST_NO_PIECE = 95;
+
 /** A chest by the trail. Better pieces turn up in more dangerous areas. */
 export function chestPieceRoll(tier: number): PieceRoll {
   // In the meadows (tier 1) a piece is a rarer find: the Tavern is a new guild's main source of packs.
   // (Grimoires are a rare find: never in an ordinary chest.)
-  return [['none', 58], [tier <= 1 ? 'novice' : 'recruit', tier <= 1 ? 10 : 30], ['veteran', tier >= 2 ? 5 : 0], ['champion', tier >= 5 ? 7 : tier >= 3 ? 2 : 0]];
+  // A little over one chest in four holds a piece (it was four in ten: a trip brought pieces home nearly
+  // every time, and a new pack came too often).
+  return [['none', CHEST_NO_PIECE], [tier <= 1 ? 'novice' : 'recruit', tier <= 1 ? 10 : 30], ['veteran', tier >= 2 ? 5 : 0], ['champion', tier >= 5 ? 7 : tier >= 3 ? 2 : 0]];
 }
 
 /** In the meadows outside town (danger tier 1), pieces are for Novice Packs. */

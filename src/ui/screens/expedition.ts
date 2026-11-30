@@ -110,9 +110,11 @@ export function expeditionScreen(app: App): Screen {
   const tl = h('div.hud.tl.col', { style: { gap: '6px' } },
     h('h3', region.name),
     h('div.dim', { style: { fontSize: '13px' } }, `${who} · ring ${region.ring} · tier ${region.tier} · ${ex.orders.focus} · ${ex.orders.stance}`),
-    h('div', { style: { fontSize: '13px', color: game.sim.time === 'night' ? '#9ec3f0' : '#c8b8a0' } },
-      `${TIME_TEXT[game.sim.time].icon} ${TIME_TEXT[game.sim.time].name} · ${SEASON_TEXT[game.sim.season].icon} ${SEASON_TEXT[game.sim.season].name}`),
-    game.sim.heart ? actLine : null,
+    // (One block, so that on phones the folded panel still shows the time and the gold under it.)
+    h('div.col', { style: { gap: '4px' } },
+      h('div', { style: { fontSize: '13px', color: game.sim.time === 'night' ? '#9ec3f0' : '#c8b8a0' } },
+        `${TIME_TEXT[game.sim.time].icon} ${TIME_TEXT[game.sim.time].name} · ${SEASON_TEXT[game.sim.season].icon} ${SEASON_TEXT[game.sim.season].name}`),
+      game.sim.heart ? actLine : null),
     h('div.row', { style: { justifyContent: 'space-between', fontSize: '14px' } }, h('span', 'Time left'), timeTxt),
     h('div.bar', timeBar),
     h('div.row', { style: { justifyContent: 'space-between', fontSize: '14px' } }, goldTxt, guideTxt),
@@ -216,7 +218,10 @@ export function expeditionScreen(app: App): Screen {
       h('div.bar', { title: 'Until the party gets there' }, discBar));
   };
   view.onDiscovery = openDisc;
-  el.append(canvasHost, tl, tr, bc, road, discCard);
+  // The left column: the trip panel, and under it a slot where the tutorial guide docks (see App.renderGuide),
+  // so that the guide never sits on top of the panel. The game's own cards come later, so they open over both.
+  const leftCol = h('div.hud-col', tl, h('div.guide-slot'));
+  el.append(canvasHost, leftCol, tr, bc, road, discCard);
   if (switcher) el.append(switcher);
   void view.init();
   (window as unknown as { guildbound: Record<string, unknown> }).guildbound.view = view;

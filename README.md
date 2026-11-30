@@ -337,6 +337,13 @@ The party turns back later while underground, and climbs back up the stairs on t
 
 **Field stones near town:** in the first ring only the Watchtower ruins give stone, and Town Hall 2 needs 25. Now every trip to a first-ring area whose land gives no stone (Greenhollow, the Old Mill, Brackenwood, Saltshore, Reedwater) brings home 2 + tier stone from tumbled field walls along the road (3 to 4 a trip), so the town keeps growing; hills, ruins and mountains still give far more (12-16 a trip). `FIELD_STONE` and `FIELD_STONE_RING` in `sim/expedition.ts`.
 
+**The guide stays out of the way:** on the Watch screen the tutorial guide used to float at a fixed spot over the trip panel, and with the road-ahead list grown taller (crossroads, the heart's door) it covered what the player needed to read; on phones it lay over the spell bar and the discovery sheet. It could be folded away but not moved.
+
+- **Docked on the Watch screen.** The trip panel and the guide now share the left column (`.hud-col`, with a `.guide-slot` the app moves the guide into), one under the other. If the window is too short for both, the trip panel scrolls. The game's own cards (a discovery's choices, the road banner) open over the guide, never under it.
+- **Movable.** Drag the guide by its header (mouse or finger) and it floats wherever it is dropped, on every screen, kept on the page when the window changes size. "Put back" returns it to its usual place. The spot is remembered by the browser (`guildbound.guidePos`), not in the save.
+- On phones the docked guide uses smaller type, and the folded trip panel shows the time and the gold again on trips with a heart (the act line had pushed the gold out of sight).
+- Code: `renderGuide`, `placeGuide` and `dragGuide` in `ui/app.ts`.
+
 **The heart and three acts (phase 5d):** a trip now goes somewhere. Measured first: before this, almost no trip reached the end of its trail. The fading light sent parties home at about four fifths of the way, barely scratched, so the last fifth of every trail was never seen and nothing built toward anything.
 
 - **Every area has a heart.** At the far end of the trail stands a named place with a keeper, its guards and a hoard: the Robbers' Roost and the Robber Chief on Old Mill Road, the Great Den and the Pack Mother in Brackenwood, the Sunken Crypt, the Black Pool, the Whispering Ring and so on. Which one follows from the family of monsters that holds the land (`core/data/hearts.ts`, thirteen families). The Map's area panel names it and counts the times the guild has taken it, and the chronicle's second line says where the trail runs.

@@ -28,6 +28,25 @@ import { foundingOverlay } from './screens/founding';
 
 export type ScreenName = 'guild' | 'town' | 'heroes' | 'party' | 'packs' | 'spells' | 'achievements' | 'map' | 'expedition' | 'embassy';
 
+/** Where the player dragged the tutorial guide to: kept by the browser, not in the save (it is about this screen, not this guild). */
+const GUIDE_POS_KEY = 'guildbound.guidePos';
+function loadGuidePos(): { x: number; y: number } | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(GUIDE_POS_KEY) ?? 'null');
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
+  } catch {
+    return null;
+  }
+}
+function saveGuidePos(p: { x: number; y: number } | null) {
+  try {
+    if (p) localStorage.setItem(GUIDE_POS_KEY, JSON.stringify(p));
+    else localStorage.removeItem(GUIDE_POS_KEY);
+  } catch {
+    // (Private browsing: the guide just goes back to its usual place next time.)
+  }
+}
+
 export interface Screen {
   el: HTMLElement;
   /** Called when game state changes. Return false to keep the screen as it is. */
@@ -47,11 +66,15 @@ export class App {
   private guide = h('div.guide.panel.col');
   /** The guide folded down to a small button. */
   private guideFolded = false;
+  /** Where the player has dragged the guide to (its top-left corner on the page), if they have: it then floats there on every screen. */
+  private guidePos: { x: number; y: number } | null = loadGuidePos();
 
   constructor(public game: Game, root: HTMLElement) {
     root.append(this.top, this.body);
     document.body.appendChild(this.toastBox);
     document.body.appendChild(this.guide);
+    // A guide the player has moved stays on the page when the window changes size.
+    window.addEventListener('resize', () => this.placeGuide());
     game.onChange(() => this.onState());
     setInterval(() => this.renderTop(), 500);
     // Wounds on cards show the game's clock; when one heals (or its minutes tick down), redraw the screen.
@@ -106,32 +129,91 @@ export class App {
       return;
     }
     const n = s.tutorial.step + 1;
-    if (this.guideFolded) {
-      this.guide.className = 'guide folded';
-      if (this.guide.parentElement !== document.body) document.body.appendChild(this.guide);
-      this.body.classList.remove('guide-pad');
-      this.guide.replaceChildren(h('button.btn.small', { onclick: () => { this.guideFolded = false; this.renderGuide(); } }, `Guide · step ${n} of ${TUTORIAL.length}`));
-      return;
-    }
     const target = stepScreen(step, s);
     const canGo = this.current !== target && (target !== 'expedition' || s.expeditions.length > 0);
-    // On the screen the step is about, the guide is a banner at the top of the page, so it never covers
-    // the buttons the step asks for. Elsewhere it floats in the corner (higher up on the Watch screen,
-    // clear of the spell bar), and the page gets room at the bottom to scroll out from under it.
-    const inline = this.current === target && this.current !== 'expedition' && !this.screen?.full;
-    this.guide.className = `guide panel col${inline ? ' inline' : this.current === 'expedition' ? ' on-watch' : ''}`;
-    if (inline && this.guide.parentElement !== this.body) this.body.prepend(this.guide);
-    if (!inline && this.guide.parentElement !== document.body) document.body.appendChild(this.guide);
-    this.body.classList.toggle('guide-pad', !inline && this.current !== 'expedition');
+    // Where the guide goes, so that it never sits on top of what the player needs:
+    //  - moved: wherever the player dragged it (by its header), on every screen, until they put it back;
+    //  - inline: on the screen the step is about, a banner at the top of the page, clear of the buttons the step asks for;
+    //  - docked: on the Watch screen, under the trip panel in the left column (the panel scrolls if the two
+    //    don't fit), and beneath the game's own cards, which open over it;
+    //  - float: anywhere else, the bottom-left corner, with room at the bottom of the page to scroll out from under it.
+    const slot = this.current === 'expedition' ? this.body.querySelector<HTMLElement>('.guide-slot') : null;
+    const mode = this.guidePos ? 'moved' : this.current === target && this.current !== 'expedition' && !this.screen?.full ? 'inline' : slot ? 'docked' : 'float';
+    const parent = mode === 'inline' ? this.body : mode === 'docked' ? slot! : document.body;
+    if (this.guide.parentElement !== parent) {
+      if (mode === 'inline') parent.prepend(this.guide);
+      else parent.appendChild(this.guide);
+    }
+    this.body.classList.toggle('guide-pad', mode === 'float' && !this.guideFolded);
+    if (this.guideFolded) {
+      this.guide.className = `guide folded ${mode}`;
+      this.guide.replaceChildren(h('button.btn.small', { onclick: () => { this.guideFolded = false; this.renderGuide(); } }, `Guide · step ${n} of ${TUTORIAL.length}`));
+      this.placeGuide();
+      return;
+    }
+    this.guide.className = `guide panel col ${mode}`;
     this.guide.replaceChildren(
-      h('div.row', { style: { alignItems: 'baseline' } },
+      // The header is the handle: drag it to move the guide somewhere else.
+      h('div.row.guide-grip', { style: { alignItems: 'baseline' }, title: 'Drag to move the guide', onpointerdown: (e: PointerEvent) => this.dragGuide(e) },
+        h('span.guide-dots', { 'aria-hidden': 'true' }, '⠿'),
         h('div.section-title.grow', { style: { margin: '0' } }, `GUIDE · STEP ${n} OF ${TUTORIAL.length}`),
+        mode === 'moved' ? h('button.link', { title: 'Put the guide back in its usual place', onclick: () => { this.guidePos = null; saveGuidePos(null); this.renderGuide(); } }, 'Put back') : null,
         h('button.link', { title: 'Fold the guide away', onclick: () => { this.guideFolded = true; this.renderGuide(); } }, 'Hide')),
       h('h3', step.title),
       h('p', { style: { fontSize: '14px', lineHeight: '1.4' } }, step.text),
       h('div.row', { style: { gap: '8px' } },
         canGo ? h('button.btn.small', { onclick: () => this.go(target) }, target === 'guild' && s.reports.length ? 'Read the report' : 'Take me there') : null,
         h('button.btn.secondary.small', { onclick: () => { if (confirm('Skip the tutorial? You still get the starter gear and the gift pack.')) this.game.skipTutorial(); } }, 'Skip tutorial')));
+    this.placeGuide();
+  }
+
+  /** Puts a moved guide where the player left it, kept on the page; anywhere else the stylesheet places it. */
+  private placeGuide() {
+    const g = this.guide;
+    if (!this.guidePos || !g.isConnected || g.classList.contains('inline') || g.classList.contains('docked')) {
+      g.style.left = g.style.top = g.style.right = g.style.bottom = '';
+      return;
+    }
+    const x = Math.max(4, Math.min(window.innerWidth - g.offsetWidth - 4, this.guidePos.x));
+    const y = Math.max(4, Math.min(window.innerHeight - 44, this.guidePos.y));
+    g.style.left = `${x}px`;
+    g.style.top = `${y}px`;
+    g.style.right = g.style.bottom = 'auto';
+  }
+
+  /** Dragging the guide by its header (mouse or finger). A press that doesn't move is not a drag. */
+  private dragGuide(e: PointerEvent) {
+    if (e.button > 0 || (e.target as HTMLElement).closest('button')) return;
+    const box = this.guide.getBoundingClientRect();
+    const dx = e.clientX - box.left;
+    const dy = e.clientY - box.top;
+    let moving = false;
+    const move = (ev: PointerEvent) => {
+      if (!moving && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      this.guidePos = { x: ev.clientX - dx, y: ev.clientY - dy };
+      if (!moving) {
+        // Lifted out of wherever it was docked: from here on it floats.
+        moving = true;
+        this.renderGuide();
+        this.guide.classList.add('dragging');
+      }
+      this.placeGuide();
+      ev.preventDefault();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      this.guide.classList.remove('dragging');
+      if (moving && this.guidePos) {
+        // Remember where it ended up on the page (after keeping it on the page).
+        this.guidePos = { x: parseFloat(this.guide.style.left) || this.guidePos.x, y: parseFloat(this.guide.style.top) || this.guidePos.y };
+        saveGuidePos(this.guidePos);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   /** "Greyford › Guild Hall › The Roster", with the way back to town and to the other rooms. */

@@ -321,8 +321,22 @@ p { margin: 0; line-height: 1.45; }
 .guide .link { background: none; border: none; color: var(--text-soft); cursor: pointer; font-size: 12px; text-decoration: underline; }
 .medal.hint .medal-ico { animation: hint-pulse 1.3s ease-in-out infinite; border-color: var(--gold-bright); }
 @keyframes hint-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(241, 210, 122, 0.0); } 50% { box-shadow: 0 0 0 4px rgba(241, 210, 122, 0.55); } }
-.guide.on-watch { bottom: auto; top: 250px; width: 300px; }
 .guide.inline { position: static; width: auto; margin: 0 0 18px; box-shadow: none; border-color: var(--gold-bright); }
+/* On the Watch screen the guide docks under the trip panel, in the left column (see .hud-col). */
+.guide.docked { position: static; width: auto; flex: none; z-index: auto; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
+.guide-slot { flex: none; display: flex; flex-direction: column; align-items: flex-start; }
+.guide-slot > .guide.panel { align-self: stretch; }
+/* Dragged by its header, it floats wherever the player left it. */
+.guide.moved { bottom: auto; right: auto; }
+.guide.dragging { opacity: 0.92; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7); }
+.guide-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; gap: 6px; }
+.guide.dragging .guide-grip { cursor: grabbing; }
+.guide-dots { color: var(--gold); font-size: 13px; line-height: 1; }
+.guide.inline .guide-dots { opacity: 0.6; }
+/* The Watch screen's left column: the trip panel, then the docked guide. The panel scrolls if both don't fit. */
+.hud-col { position: absolute; left: 16px; top: 16px; bottom: 16px; width: 290px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+.hud-col > * { pointer-events: auto; }
+.hud-col .hud.tl { position: static; width: auto; flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .screen.guide-pad { padding-bottom: 260px; }
 .res .clock { white-space: nowrap; }
 
@@ -805,7 +819,14 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
   .toast { font-size: 13.5px; padding: 8px 12px; }
   .guide { left: 6px; right: 6px; width: auto; bottom: calc(var(--nav-h) + 6px + env(safe-area-inset-bottom)); max-height: 46dvh; overflow: auto; }
   .guide.folded { left: auto; }
-  .guide.on-watch { top: auto; width: auto; bottom: calc(var(--nav-h) + 6px); }
+  .guide.moved { right: auto; width: min(330px, calc(100vw - 12px)); }
+  .guide.folded.moved { width: auto; }
+  /* Docked on a phone it shares a narrow column with the trip panel: smaller type, tighter box. */
+  .guide.docked { max-height: 40dvh; padding: 8px 10px; gap: 4px; }
+  .guide.docked p { font-size: 12.5px !important; line-height: 1.3 !important; margin: 0; }
+  .guide.docked h3 { font-size: 14px; }
+  .guide.docked .section-title { letter-spacing: 1px; font-size: 10.5px; }
+  .guide.docked .btn.small { min-height: 30px; font-size: 12px; padding: 0 8px; }
   .screen.guide-pad { padding-bottom: 46dvh; }
 
   /* A room in town: the way back and the room tabs, the tabs scrolling sideways. */
@@ -874,6 +895,8 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
   .hud { padding: 7px 9px; border-radius: 8px; font-size: 12.5px; }
   .hud h3 { font-size: 14px; }
   .hud.tl { left: 6px; top: 6px; width: calc(56% - 9px); max-height: calc(100% - 110px); overflow: auto; }
+  .hud-col { left: 6px; top: 6px; bottom: 110px; width: calc(56% - 9px); gap: 6px; }
+  .hud-col .hud.tl { max-height: none; }
   .hud.tr { right: 6px; top: 6px; width: calc(44% - 9px); max-height: calc(100% - 110px); overflow: auto; }
   .hud.tl:not(.open) > :nth-child(n+7):not(.hud-more), .hud.tr:not(.open) > :nth-child(n+4):not(.hud-more) { display: none; }
   .hud .hud-more { display: block; align-self: flex-start; background: none; border: 1px solid #6e5434; border-radius: 10px; color: var(--gold-bright); font: inherit; font-size: 11.5px; padding: 1px 9px; cursor: pointer; }

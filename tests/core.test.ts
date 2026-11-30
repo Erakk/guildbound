@@ -229,10 +229,11 @@ describe('formation', () => {
 });
 
 describe('personalities and crossroads', () => {
-  it('weighs side paths by personality and orders', async () => {
+  it('weighs the two ways of a crossroads by personality and orders', async () => {
     const { heroForkOpinion, ordersForkScore } = await import('../src/core/sim/expedition');
     const u = (personality: string, grudge?: string) => ({ personality, grudge }) as never;
-    const fork = (kind: string, family?: string) => ({ kind, family }) as never;
+    // A crossroads between the plain road and a bolder way: above zero means the bolder way.
+    const fork = (kind: string, family?: string) => ({ kind, family, ways: [{ kind: 'road' }, { kind, family }] }) as never;
     expect(heroForkOpinion(u('curious'), fork('ruins'), false)).toBeGreaterThan(0);
     expect(heroForkOpinion(u('cowardly'), fork('camp'), false)).toBeLessThan(0);
     expect(heroForkOpinion(u('steady', 'Goblins'), fork('camp', 'Goblins'), false)).toBeGreaterThan(0);
@@ -1698,7 +1699,7 @@ describe("the guild's hold", () => {
 });
 
 describe('the first area is plain', () => {
-  it('Greenhollow has no crossroads or road events; other areas keep their side paths', () => {
+  it('Greenhollow has no crossroads or road events; other areas keep theirs', () => {
     const party = partyHeroes(newGame(0)).map((hero, i) => ({ hero, row: (i < 2 ? 'front' : 'back') as 'front' | 'back', items: [] }));
     const orders: Orders = { focus: 'explore', stance: 'balanced', retreatAtPct: 30 };
     for (let seed = 1; seed <= 20; seed++) {

@@ -445,7 +445,7 @@ function placePanel(app: App, id: string, close: () => void): HTMLElement {
         h('p.muted', { style: { fontSize: '13px' } }, 'At level 3 a building takes one of two paths. The choice is for good: this guild will never have the other.'),
         ...paths.map((p) => h('div.row', { style: { alignItems: 'center', gap: '10px', borderTop: '1px solid #4a3626', paddingTop: '8px' } },
           h('div.grow', h('b', p.name), h('div.muted', { style: { fontSize: '13px' } }, p.text)),
-          h('button.btn.small', { onclick: () => { if (confirm(`${p.name}, for good? The ${b.name} will never be a ${paths.find((x) => x !== p)?.name}.`)) game.chooseSpec(id, p.id); } }, 'Choose'))));
+          h('button.btn.small', { onclick: () => { if (confirm(`${p.name}, for good? The ${b.name} can never take the other path (${paths.find((x) => x !== p)?.name}).`)) game.chooseSpec(id, p.id); } }, 'Choose'))));
     } else if (paths.length && lvl < SPEC_LEVEL && b.maxLevel >= SPEC_LEVEL) {
       parts.push(h('p.dim', { style: { fontSize: '13px' } }, `At level ${SPEC_LEVEL} it takes one of two paths, for good: ${paths.map((p) => p.name).join(' or ')}.`));
     }

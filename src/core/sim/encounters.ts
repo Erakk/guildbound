@@ -19,11 +19,12 @@ import { ENEMY_BY_ID, tierScale } from '../data/world';
 import { STORY_HOLD, storyFor } from '../data/stories';
 import type { Biome, EnemyDef, GoalKind, Personality } from '../types';
 import { HERO_BY_ID } from '../data/heroes';
+import { heartTitle } from '../data/hearts';
 import { DISCOVERY_BY_ID } from '../data/discoveries';
 import { HAZARDS, LANDMARK_BY_ID } from '../data/landmarks';
 import {
-  activateGroup, addPieces, forkLabel, STORY_PLATE, BIOME_MATERIALS, dist, gain, giveGold, joinList, log, moveToward, once, plural, pointAt, TPS, unitAct, unitById,
-  type EnemyGroup, type Pt, type Sim, type Unit,
+  activateGroup, addPieces, captainLean, clearStretch, heartForecast, heartLean, STORY_PLATE, BIOME_MATERIALS, dist, gain, giveGold, joinList, log, moveToward, once, plural, pointAt, TPS, unitAct, unitById, WAY_INFO, wayInfo,
+  type EnemyGroup, type LeanWhy, type Pt, type Sim, type Unit, type WayInfo,
 } from './expedition';
 
 export type EncounterKind = 'ambush' | 'brawl' | 'escort' | 'bridge' | 'nest' | 'thief';
@@ -94,6 +95,8 @@ const TRIBE_OF = (u: Unit) => (u.defId ? HERO_BY_ID[u.defId]?.tribe : undefined)
 const liveParty = (sim: Sim) => sim.units.filter((u) => u.side === 'hero' && u.alive && !u.pet && !u.minion && !u.freed);
 const groupUnits = (sim: Sim, g: number) => sim.units.filter((u) => u.group === g && u.side === 'enemy');
 const sideOf = (dir: Pt) => ({ x: -dir.y, y: dir.x });
+/** A spot `back` before `d` on the trail, but never inside a crossroads or side path that ends before `d`. */
+const backFrom = (sim: Sim, d: number, back: number) => Math.max(d - back, ...sim.forks.filter((f) => f.spurEnd <= d).map((f) => f.spurEnd + 10));
 
 function captain(sim: Sim): Unit | undefined {
   const c = unitById(sim, sim.captainId);
@@ -228,11 +231,11 @@ function setupBrawl(sim: Sim, a: EnemyGroup, d: number, pool: { id: string; weig
   const id = sim.encounters.length;
   Object.assign(a, { x: ca.x, y: ca.y, held: true, enc: id });
   Object.assign(b, { held: true, enc: id });
-  add(sim, { kind: 'brawl', at: d - 480, x: p.x + n.x * 50, y: p.y + n.y * 50, groups: [a.id, b.id], dir });
+  add(sim, { kind: 'brawl', at: backFrom(sim, d, 480), x: p.x + n.x * 50, y: p.y + n.y * 50, groups: [a.id, b.id], dir });
 }
 
 function setupEscort(sim: Sim, g: EnemyGroup, d: number, totalLen: number) {
-  const start = d - 520;
+  const start = backFrom(sim, d, 520);
   const end = Math.min(totalLen - 150, d + 480);
   const { p, dir } = pointAt(sim, start);
   const n = sideOf(dir);
@@ -259,7 +262,7 @@ function setupBridge(sim: Sim, g: EnemyGroup, d: number) {
   const troll = monster(sim, ENEMY_BY_ID.troll, p.x + dir.x * 40, p.y + dir.y * 40, g.id, 1.1, 1.5);
   troll.facing = -1;
   Object.assign(g, { x: troll.x, y: troll.y, held: true, family: troll.family, enc: sim.encounters.length });
-  add(sim, { kind: 'bridge', at: d - 230, x: p.x, y: p.y, groups: [g.id], unit: troll.id, dir });
+  add(sim, { kind: 'bridge', at: backFrom(sim, d, 230), x: p.x, y: p.y, groups: [g.id], unit: troll.id, dir });
 }
 
 function setupNest(sim: Sim, g: EnemyGroup, d: number, fams: Set<string>) {
@@ -595,7 +598,8 @@ export const ROPE_SPEED = 0.6;
 
 export function setupRopeBridge(sim: Sim, ctx: EncounterSetup) {
   if (!GORGES.includes(sim.region.biome) || !sim.hand.includes('feat:rope')) return;
-  const mid = ctx.offSpur(sim.rng.range(0.3, 0.55) * ctx.mainSpan);
+  // (A bridge spans plain trail: clear of any crossroads by its own length and a little more.)
+  const mid = clearStretch(sim.forks, ctx.offSpur(sim.rng.range(0.3, 0.55) * ctx.mainSpan) - 160, 320) + 160;
   // Not on top of an encounter.
   if (sim.encounters.some((e) => Math.abs(e.at - mid) < 400)) return;
   const len = 200;
@@ -1008,6 +1012,12 @@ export interface RoadNode {
   choice?: { take: string; skip: string };
   /** Already decided (by whom it doesn't matter): no more waypoints. */
   decided?: boolean;
+  /** A crossroads: its two ways, the safer first; which the Captain leans to ('take': the bolder; null: torn); and what tips it. */
+  ways?: [WayInfo, WayInfo];
+  lean?: 'take' | 'skip' | null;
+  why?: LeanWhy;
+  /** The heart's door: the line saying what the Captain means to do there, and why (in place of the crossroads' one). */
+  who?: string;
 }
 
 export function roadAhead(sim: Sim, max = 6): RoadNode[] {
@@ -1019,8 +1029,14 @@ export function roadAhead(sim: Sim, max = 6): RoadNode[] {
       if (!c) continue;
       const title = c.story ? STORY_PLATE[c.story].title : CHEST_TITLE_SHORT[c.kind ?? 'chest'];
       nodes.push({ key: `fork:${f.id}`, at: f.at, icon: '✦', title: c.kind === 'crate' ? title : `${title} (guarded)`, choice: { take: 'Go for it', skip: 'Leave it' }, decided: f.decided != null });
-    } else {
-      nodes.push({ key: `fork:${f.id}`, at: f.at, icon: '↗', title: forkLabel(f).title, choice: { take: 'Take the path', skip: 'Keep to the road' }, decided: f.decided != null });
+    } else if (f.ways) {
+      // A crossroads: both ways, what each risks and holds, and which the Captain leans to.
+      // (A tribe's secret way is always taken, so there is nothing to mark.)
+      const safe = wayInfo(f.ways[0]);
+      const bold = wayInfo(f.ways[1]);
+      const secret = !(f.kind in WAY_INFO);
+      const lean = captainLean(sim, f);
+      nodes.push({ key: `fork:${f.id}`, at: f.at, icon: '↗', title: 'A crossroads', choice: secret ? undefined : { take: bold.short, skip: safe.short }, decided: f.decided != null, ways: [safe, bold], lean: lean.way, why: lean.why });
     }
   }
   for (const e of sim.encounters) {
@@ -1034,6 +1050,25 @@ export function roadAhead(sim: Sim, max = 6): RoadNode[] {
   for (const hz of sim.hazards) nodes.push({ key: `hz:${hz.from}`, at: hz.from, icon: '⚠', title: HAZARDS[hz.kind].name });
   for (const b of sim.ropeBridges) nodes.push({ key: `rope:${b.from}`, at: b.from, icon: '≍', title: 'Rope bridge' });
   if (sim.camp) nodes.push({ key: 'camp', at: sim.camp.at, icon: '☾', title: 'Night camp' });
+  // The three acts: where the deep begins, and the heart's door, where the Captain (or the Guildmaster's
+  // waypoint) decides between going home with what the party carries and going in.
+  if (sim.deep && !sim.deep.entered) nodes.push({ key: 'deep', at: sim.deep.at, icon: '❖', title: 'The deep begins: bigger bands, richer pickings' });
+  if (sim.heart) {
+    const h = sim.heart;
+    if (!h.decided) {
+      const lean = heartLean(sim);
+      nodes.push({
+        key: 'heart', at: h.at, icon: '♜', title: `The heart: ${h.place}`, choice: { take: 'Go in', skip: 'Turn back' }, decided: false,
+        ways: [
+          { name: 'Turn for home', short: 'Turn back', danger: 0, risk: 'Safe', gain: 'home with what the party carries' },
+          { name: `Go into ${h.place}`, short: 'Go in', danger: 3, risk: `${heartTitle({ place: h.keeper })} and the guards`, gain: 'the heart\'s hoard, the best there is here' },
+        ],
+        lean: lean.way, who: heartForecast(sim),
+      });
+    } else if (h.decided === 'take' && !h.taken) {
+      nodes.push({ key: 'heart', at: sim.pathLen[sim.pathLen.length - 1], icon: '♜', title: `${heartTitle(h)}: ${h.keeper} and the hoard`, decided: true });
+    }
+  }
   if (sim.relic && !sim.relic.passed) nodes.push({ key: 'relic', at: sim.relic.at, icon: '✺', title: 'Shrine of the Old Gods (rare)' });
   for (const c of sim.chests) {
     if (!c.lead || c.lead === 'A crypt alcove' || c.taken) continue;
@@ -1062,6 +1097,7 @@ export function roadAhead(sim: Sim, max = 6): RoadNode[] {
 }
 
 const CHEST_TITLE_SHORT: Record<string, string> = { crate: 'A crate', chest: 'An iron-bound chest', strongbox: 'A locked strongbox', ornate: 'An ornate chest' };
+
 
 // ---- Rare cards (see core/deck) ----
 // The White Stag runs from the party: bring it down before it is gone. The Lost Caravan is a rich

@@ -2,7 +2,7 @@
 // Pick a charter, give the guild a name, and decide whether it gets a world of its own or the classic map.
 // Also: the guild's books (save slots, retiring a guild, the annals), shown in the Guild Hall.
 
-import { CHARTERS, charterDef, type CharterDef } from '../../core/data/charters';
+import { CHARTERS, charterDef, NO_CHARTER, type CharterDef } from '../../core/data/charters';
 import { CLASS_NAMES, HERO_BY_ID, TRIBE_NAMES } from '../../core/data/heroes';
 import { ITEM_BY_ID } from '../../core/data/items';
 import { worldFlipped } from '../../core/data/world';
@@ -87,13 +87,17 @@ export function guildBooks(app: App): HTMLElement {
   const c = charterDef(s.charter);
   const cur = activeSlot();
   const fmtDate = (ms: number) => (ms ? new Date(ms).toLocaleDateString() : '');
+  const count = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const tally = (x: { trips: number; explored: number; heroes: number }, sep: string) => [count(x.trips, 'trip'), count(x.explored, 'area'), count(x.heroes, 'hero', 'heroes')].join(sep);
+  // (For a while a guild without a charter was written into the annals under the guild's default name.)
+  const charterOf = (name: string) => (name === 'The Greyford Guild' ? NO_CHARTER : name);
   const world = !s.worldSeed ? 'the classic map' : `a world of its own (no. ${s.worldSeed.toString(36).toUpperCase()}${worldFlipped(s.worldSeed) ? ', north and south changed places' : ''})`;
   const rows = Array.from({ length: SLOTS }, (_, i) => {
     const info = slotInfo(i);
     const playing = i === cur;
     return h('div.row', { style: { alignItems: 'center', gap: '8px', borderTop: '1px solid #3b2a1c', paddingTop: '6px' } },
       h('div.grow', h('b', `Page ${ROMAN[i]}: `), info.empty ? h('span.dim', 'empty') : h('span', `${info.name}`),
-        info.empty ? null : h('div.dim', { style: { fontSize: '12px' } }, `${info.charter} · ${info.trips} trips · ${info.explored} areas · ${info.heroes} heroes${playing ? '' : ` · last played ${fmtDate(info.lastSeen)}`}`)),
+        info.empty ? null : h('div.dim', { style: { fontSize: '12px' } }, `${info.charter} · ${tally(info, ' · ')}${playing ? '' : ` · last played ${fmtDate(info.lastSeen)}`}`)),
       playing ? h('span', { style: { color: '#f1d27a', fontSize: '13px' } }, 'playing now')
         : h('button.btn.small', { onclick: () => { g.switchSlot(i); app.go('town'); } }, info.empty ? 'Found a guild here' : 'Play'),
       !playing && !info.empty ? h('button.btn.secondary.small', { onclick: () => { if (confirm(`Delete ${info.name} for good? It leaves nothing behind. (To leave something to another guild, play it and retire it.)`)) g.deleteSlot(i); } }, 'Delete') : null);
@@ -110,7 +114,7 @@ export function guildBooks(app: App): HTMLElement {
       h('button.btn.secondary.small', { onclick: () => retireDialog(app) }, 'Retire this guild…')),
     past.length ? h('div.col', { style: { gap: '2px', fontSize: '13px', borderTop: '1px solid #3b2a1c', paddingTop: '6px' } },
       h('b', 'The annals'),
-      ...past.slice().reverse().slice(0, 8).map((a) => h('span.dim', `${a.name} (${a.charter}): ${a.trips} trips, ${a.explored} areas, ${a.heroes} heroes. Retired ${fmtDate(a.retired)}${a.left ? `, leaving ${a.left}` : ''}.`))) : null);
+      ...past.slice().reverse().slice(0, 8).map((a) => h('span.dim', `${a.name} (${charterOf(a.charter)}): ${tally(a, ', ')}. Retired ${fmtDate(a.retired)}${a.left ? `, leaving ${a.left}` : ''}.`))) : null);
 }
 
 /** Retiring: what it means, and the one thing the guild leaves to the next one founded. */

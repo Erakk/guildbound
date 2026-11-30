@@ -10,7 +10,7 @@ import { charterDef } from './core/data/charters';
 import { abilityNeed, chooseSpec, hasSpec, specOf, tripMods } from './core/mods';
 import { BARRACKS_XP } from './core/data/specs';
 import * as jobs from './core/jobs';
-import { beaconAt, lightBeacon } from './core/beacons';
+import { beaconAt, beaconWay, lightBeacon } from './core/beacons';
 import { enterTrial, trialOf, weekOf } from './core/trial';
 import { habitOf } from './core/data/habits';
 import { addXp, ascend, AWAKEN_COST, awakenBlock } from './core/heroes';
@@ -30,7 +30,7 @@ import { advanceTutorial, currentStep, skipTutorial, STARTER_GEAR } from './core
 import { WORLD_EVENT_MS } from './core/areas';
 import { season, timeOfDay } from './core/time';
 import { Rng, randomSeed } from './core/rng';
-import { buildReport, createSim, runUntil, step, TPS, type Sim, type SimHero } from './core/sim/expedition';
+import { buildReport, createSim, runUntil, standingTicks, step, TPS, type Sim, type SimHero } from './core/sim/expedition';
 import * as spellbook from './core/spells';
 import { activeSlot, addAnnal, annalOf, guildName, heroByUid, load, newGame, outingBlock, PARTY_NAMES, PARTY_UNLOCK, partiesUnlocked, partyHeroes, partyOf, pendingLegacy, save, setActiveSlot, setPendingLegacy, takeLegacy, travellers, wipeSave } from './core/state';
 import * as town from './core/town';
@@ -403,7 +403,7 @@ export class Game {
     const sim = ex ? this.sims.get(ex.id) : null;
     if (!ex || !sim) return 0;
     const travel = this.travelTicks(ex);
-    const end = (sim.phase === 'done' ? sim.tick : sim.maxTicks) + 2 * travel;
+    const end = (sim.phase === 'done' ? sim.tick : sim.maxTicks + standingTicks(sim)) + 2 * travel;
     return Math.max(0, (end - this.elapsedTicks(ex)) / TPS);
   }
 
@@ -467,7 +467,7 @@ export class Game {
     if (gainHold(s, r)) this.toasts.push(`${REGION_BY_ID[r.regionId].name} is secured: scouts can now map the land beyond it.`);
     // A beacon of the far Marches, lit: that whole side of the map opens to the scouts.
     const lit = lightBeacon(s, r);
-    if (lit) this.toasts.push(`${lit.name} burns again! From here on, scouts can map any land to ${lit.side} that touches land already on the map. The people of Greyford sent a Champion Pack.`);
+    if (lit) this.toasts.push(`${lit.name} burns again! From here on, scouts can map any land to ${beaconWay(lit)} that touches land already on the map. The people of Greyford sent a Champion Pack.`);
     // Tribe Embassies: reputation, tribe quests, Legend trials.
     this.toasts.push(...embassy.tribeTrip(s, r));
     // Living areas: every trip home helps the settlement by the trail grow.
@@ -477,6 +477,8 @@ export class Game {
       const after = life.lifeLevel(s, r.regionId);
       if (after > before) this.toasts.push(`${life.LIFE_NAME[after]} has grown up by the trail in ${REGION_BY_ID[r.regionId].name}. ${life.LIFE_PERK[after]}`);
     }
+    // The area's heart: the guild keeps count of the times it has taken it.
+    if (r.heart?.state === 'taken') s.heartsTaken = { ...(s.heartsTaken ?? {}), [r.regionId]: (s.heartsTaken?.[r.regionId] ?? 0) + 1 };
     // The area's story moves on.
     if (r.story?.done) {
       s.stories = { ...(s.stories ?? {}), [r.regionId]: r.story.chapter };

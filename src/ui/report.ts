@@ -58,12 +58,17 @@ export function showReport(app: App, id?: number) {
       h('div', h('b', r.xp), h('span', 'XP each')),
       h('div', h('b', r.enemiesDefeated), h('span', 'Foes defeated')),
       h('div', { title: 'Gold added for the hand you lent on this trip: choosing at discoveries, casting spells, lighting markers. Up to 25%.' },
-        h('b', `+${r.guidancePct}%`), h('span', r.guidancePct ? `Gold for your guidance (${r.findsCollected} choices)` : 'Gold for your guidance (none this trip)')),
+        h('b', `+${r.guidancePct}%`), h('span', r.guidancePct ? `Gold for your guidance (${r.findsCollected} ${r.findsCollected === 1 ? 'choice' : 'choices'})` : 'Gold for your guidance (none this trip)')),
     ),
     r.knockouts ? h('p', { style: { color: '#8e2b23', fontWeight: '700' } },
       `${r.knockouts.count === 1 ? 'A hero was' : `${r.knockouts.count} heroes were`} knocked out. Carrying ${r.knockouts.count === 1 ? 'them' : 'them all'} home cost ${r.knockouts.lostPct}% of the haul: gold, materials, pack pieces and items were left behind.`) : null,
     r.goal ? h('p', { style: { color: r.goal.done ? '#3f7a2a' : '#8a6a3a', fontWeight: '700' } },
       `Goal: ${GOAL_INFO[r.goal.kind].name}. ${r.goal.done ? 'Done, and paid for.' : 'Not this time.'}`) : null,
+    r.heart ? h('p', { style: { color: r.heart.state === 'taken' ? '#2e6a2a' : '#8a6a3a', fontWeight: '700' } },
+      r.heart.state === 'taken' ? `The heart: ${r.heart.place} is taken. ${r.heart.keeper[0].toUpperCase() + r.heart.keeper.slice(1)} is beaten, and the hoard came home.`
+        : r.heart.state === 'turned' ? `The heart: the party turned back at the door of ${r.heart.place}. ${r.heart.keeper[0].toUpperCase() + r.heart.keeper.slice(1)} still keeps the hoard.`
+          : r.heart.state === 'lost' ? `The heart: the party went into ${r.heart.place} and had to pull out. ${r.heart.keeper[0].toUpperCase() + r.heart.keeper.slice(1)} still keeps the hoard.`
+            : `The heart: ${r.heart.place} was not reached this time.`) : null,
     lootLine(r),
     holdReport(app, r),
     r.legendary ? h('p', { style: { color: '#7a5a12', fontWeight: '700' } },

@@ -105,6 +105,9 @@ export const CHARTERS: CharterDef[] = [
 export const CHARTER_BY_ID: Record<string, CharterDef> = Object.fromEntries(CHARTERS.map((c) => [c.id, c]));
 
 /** A guild's charter (older guilds, and any without one: the Free Company, with none of its extras). */
+/** What the books call the charter of a guild from before charters. */
+export const NO_CHARTER = 'No charter';
+
 export function charterDef(id: string | undefined): CharterDef {
-  return CHARTER_BY_ID[id ?? ''] ?? { id: 'none', name: 'The Greyford Guild', motto: '', boon: [], bane: [], mods: {} };
+  return CHARTER_BY_ID[id ?? ''] ?? { id: 'none', name: NO_CHARTER, motto: '', boon: [], bane: [], mods: {} };
 }

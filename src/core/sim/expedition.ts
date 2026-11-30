@@ -19,6 +19,7 @@ import { canWear, ITEM_BY_ID, LOOT_ITEMS, NAMED_ITEMS, PROFICIENT } from '../dat
 import { captainStyle, type CaptainMods } from '../data/captains';
 import { DISCOVERY_BY_ID, discoveriesFor, discoveryWeight, LEANS, type DiscoveryDef } from '../data/discoveries';
 import { AREA_LANDMARKS, BIOME_LANDMARKS, HAZARDS, hazardFor, LANDMARK_BY_ID, type HazardKind, type LandmarkDef, type LandmarkEffect } from '../data/landmarks';
+import { heartOf, heartTitle, type HeartArt } from '../data/hearts';
 import { lairBeast } from '../scouting';
 import { DEEP_RING } from '../data/frontier';
 import { SPELL_BY_ID, spellPower } from '../data/spells';
@@ -214,26 +215,78 @@ export interface EnemyGroup {
   enc?: number;
   /** Raiders: they go for the wagon. */
   raid?: boolean;
+  /** The heart's keeper or its guards (held until the Captain leads the party in). */
+  heart?: boolean;
 }
 
-export type ForkKind = 'ruins' | 'camp' | 'stranger' | 'shrine' | 'hoard' | SecretKind;
+/** The area's heart, at the far end of the trail (see data/hearts). */
+export interface SimHeart {
+  place: string;
+  keeper: string;
+  family: string;
+  art: HeartArt;
+  doorText: string;
+  takenText: string;
+  /** Path distance of its door, where the Captain decides whether to go in; the door and the heart on the map. */
+  at: number;
+  door: Pt;
+  x: number;
+  y: number;
+  /** The keeper's group and the guards' group, the keeper, and the hoard behind them. */
+  groups: number[];
+  unit: number;
+  chest: number;
+  /** 'take': the party went in. 'skip': it turned back at the door. */
+  decided: 'take' | 'skip' | null;
+  /** The keeper and the guards are beaten. */
+  taken: boolean;
+}
 
+/** What lies along one of the two ways at a crossroads: the plain road, a place, or a tribe's secret. */
+export type WayKind = 'road' | 'ruins' | 'camp' | 'stranger' | 'shrine' | 'lost' | SecretKind;
+export type ForkKind = WayKind | 'hoard';
+
+/** One of the two ways a crossroads splits into. */
+export interface Way {
+  kind: WayKind;
+  /** Path distances of its two ends, and of the place halfway along it. */
+  from: number;
+  to: number;
+  poiDist: number;
+  poi: Pt;
+  /** Its line on the map, from the crossroads to where the ways meet again. */
+  pts: Pt[];
+  family?: string;
+  arrived: boolean;
+}
+
+/**
+ * Where the trail forks. Two kinds:
+ *  - a chest's side path ('hoard'): a short walk out to the chest and back to the same spot;
+ *  - a crossroads: the trail parts into two ways that meet again further on. One is the safer, one the
+ *    bolder (more danger, more to gain), and the party walks only the one the Captain picks.
+ */
 export interface Fork {
   id: number;
+  /** 'hoard', or what the bolder way of a crossroads holds. */
   kind: ForkKind;
-  /** Path distance where the side path leaves the trail, and where it rejoins it. */
+  /** Path distance where the trail forks, and where it is one trail again. */
   at: number;
   spurEnd: number;
-  /** Path distance of the side path's far end. */
+  /** Path distance of the side path's far end (a crossroads: of the bolder way's place). */
   poiDist: number;
   x: number;
   y: number;
   poi: Pt;
   family?: string;
+  /** A chest's side path: taken or not. A crossroads: 'skip' is the safer way, 'take' the bolder one. */
   decided: 'take' | 'skip' | null;
   arrived: boolean;
   /** A chest's side path: the chest waiting at its end. */
   chestId?: number;
+  /** A crossroads: its two ways, the safer one first, and where they meet again. */
+  ways?: [Way, Way];
+  end?: Pt;
 }
 
 export type ChestKind = 'crate' | 'chest' | 'strongbox' | 'ornate';
@@ -254,6 +307,10 @@ export interface Chest {
   kind?: ChestKind;
   /** At the end of its own short side path: the Captain decides whether it's worth the detour. */
   hoard?: boolean;
+  /** Lies along a crossroads' bolder way: nobody picks it up from the other way. */
+  forkId?: number;
+  /** The heart's hoard: opened once the keeper and the guards are beaten. */
+  heart?: boolean;
   /** A mimic: bites when opened, and drops the loot when killed. */
   mimic?: boolean;
   /** What the chronicle calls it, and a better item chance (the Lost Caravan). */
@@ -336,6 +393,10 @@ export interface Sim {
   story?: SimStory;
   /** The trip's goal, if the Guildmaster set one. */
   goal?: SimGoal;
+  /** Where this trail is going: the area's heart at its far end (not on every trip; see data/hearts). */
+  heart?: SimHeart;
+  /** A trip with a heart has three acts. This is where the second, the deep, begins, and whether the party is in it. */
+  deep?: { at: number; x: number; y: number; entered: boolean };
   /** The night camp halfway along a longer trip. */
   camp?: SimCamp;
   /** The Guildmaster's waypoints on the road ahead, by node key (see roadAhead). */
@@ -561,6 +622,28 @@ export function dist(a: Pt, b: Pt): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+// ---- The heart and the three acts ----
+// A trip used to end when the clock said so, with the last fifth of its trail unseen and the party
+// barely scratched. Now the trail is that fifth shorter and it goes somewhere: the area's heart.
+// The way there has three acts: the approach (smaller bands, thinner pickings), the deep (bigger bands
+// that pay better, richer chests), and the heart itself, where the Captain decides at the door whether
+// to go in for the keeper and the hoard or to go home with what the party carries.
+
+/** How much of the old trail a trip with a heart walks. */
+export const HEART_TRAIL = 0.72;
+/** The last stretch of the trail, from the heart's door to the heart. */
+const HEART_REACH = 600;
+/** Where the deep begins, as a share of the trail before the heart's door. */
+export const DEEP_FROM = 0.4;
+/** The keeper: the toughest monster of the family that holds the land, this many times over. */
+const KEEPER_HP = 3.4;
+const KEEPER_ATK = 1.45;
+/** On a trip with a heart the light fades a little later (the trail is shorter, and so is the walk home); a party that went into the heart stays later still. */
+const HEART_LIGHT = 0.7;
+const HEART_CLOCK = 0.86;
+/** Chance of a pack piece in the heart's hoard. (It holds no gear: gear stays a rare find on the road, see RARE_ITEMS.) */
+export const HEART_PIECE = 0.2;
+
 /** Position and direction at a distance along the path. */
 export function pointAt(sim: Sim, d: number): { p: Pt; dir: Pt } {
   const { path, pathLen } = sim;
@@ -580,28 +663,67 @@ function stanceGroupMod(o: Orders): number {
   return o.stance === 'bold' ? 1 : o.stance === 'cautious' ? -1 : 0;
 }
 
-const FORK_KINDS: ForkKind[] = ['ruins', 'camp', 'stranger', 'shrine'];
+// ---- Crossroads: two ways, one safer and one bolder ----
+// What the safer way and the bolder way can be. (A tribe's secret way takes the bolder one's place.)
+const SAFE_WAYS: { value: WayKind; weight: number }[] = [{ value: 'road', weight: 3 }, { value: 'shrine', weight: 1.5 }, { value: 'stranger', weight: 1.5 }];
+const BOLD_WAYS: { value: WayKind; weight: number }[] = [{ value: 'ruins', weight: 2 }, { value: 'camp', weight: 2 }, { value: 'lost', weight: 2 }];
+/** How often the overgrown track really does hold a lost treasure. */
+export const LOST_TREASURE = 0.45;
+
+/** How dangerous a way is: 0 safe, 1 uncertain, 2 guarded, 3 a hard fight. */
+export type Danger = 0 | 1 | 2 | 3;
+/** What the signpost says about a way: its name, the risk and what there is to gain. */
+export interface WayInfo { name: string; short: string; danger: Danger; risk: string; gain: string }
+export const WAY_INFO: Record<Exclude<WayKind, SecretKind>, WayInfo> = {
+  road: { name: 'The old road', short: 'The road', danger: 0, risk: 'Safe', gain: 'quick, with nothing much to find' },
+  shrine: { name: 'The pilgrims\' path', short: 'The shrine', danger: 0, risk: 'Safe', gain: 'an old shrine heals and blesses the party' },
+  stranger: { name: 'Toward a cry for help', short: 'The cry for help', danger: 1, risk: 'Uncertain', gain: 'a reward for helping, unless it is a trap' },
+  ruins: { name: 'Past the ruined tower', short: 'The tower', danger: 2, risk: 'Guarded', gain: 'treasure inside the tower' },
+  camp: { name: 'Through the enemy camp', short: 'The camp', danger: 3, risk: 'A hard fight', gain: 'the camp\'s loot chest' },
+  lost: { name: 'The overgrown track', short: 'The old track', danger: 2, risk: 'Something lives there', gain: 'it may hold a lost treasure' },
+};
+
+export function wayInfo(w: { kind: WayKind; family?: string }): WayInfo {
+  const secret = SECRET_BY_KIND[w.kind as SecretKind];
+  if (secret) {
+    const name = secret.label[0].toUpperCase() + secret.label.slice(1);
+    return { name, short: name, danger: secret.guards ? 1 : 0, risk: `Only ${TRIBE_NAMES[secret.tribe]} can find it`, gain: 'treasure at the end' };
+  }
+  const info = WAY_INFO[w.kind as Exclude<WayKind, SecretKind>];
+  return w.kind === 'camp' && w.family ? { ...info, name: `Through a camp of ${w.family.toLowerCase()}` } : info;
+}
+
+/**
+ * Where a stretch of plain trail `len` long can start, at or after `from`: moved on past any crossroads or
+ * side path it would run into. (Path distances inside a crossroads belong to one way or the other.)
+ */
+export function clearStretch(forks: Fork[], from: number, len: number): number {
+  let d = from;
+  for (const f of [...forks].sort((a, b) => a.at - b.at)) if (d < f.spurEnd + 40 && d + len > f.at - 40) d = f.spurEnd + 40;
+  return d;
+}
+
+/** True for what lies along a crossroads' bolder way once the party has gone the other way. */
+export function offRoute(sim: Sim, forkId: number): boolean {
+  const f = sim.forks[forkId];
+  return !!f?.ways && f.decided === 'skip';
+}
+
+/** The way the party is on, or went by, at a crossroads (null until someone decides). */
+export function chosenWay(f: Fork): Way | null {
+  return f.ways && f.decided ? f.ways[f.decided === 'take' ? 1 : 0] : null;
+}
 /**
  * Areas without extras: no crossroads and no road events, just the trail, its monsters and its chests.
  * Greenhollow, the meadows outside town, is where a new guild learns the basics.
  */
 export const PLAIN_AREAS = new Set(['greenhollow']);
 
-/** What a side path's place is, and what going there does: shown on the map of the trip. */
-export function forkLabel(f: Fork): { title: string; text: string } {
-  const secret = SECRET_BY_KIND[f.kind as SecretKind];
-  if (secret) return { title: secret.label[0].toUpperCase() + secret.label.slice(1), text: `A secret way only ${TRIBE_NAMES[secret.tribe]} can find: treasure at the end` };
-  switch (f.kind) {
-    case 'ruins': return { title: 'Ruined tower', text: 'Treasure inside, and something guarding it' };
-    case 'camp': return { title: f.family ? `${f.family} camp` : 'Enemy camp', text: 'A hard fight, then the camp\'s loot chest' };
-    case 'stranger': return { title: 'Someone calling for help', text: 'Help them for a reward (or walk into a trap)' };
-    case 'shrine': return { title: 'Old shrine', text: 'Heals the party and blesses their weapons' };
-    default: return { title: 'A side path', text: '' };
-  }
+/** A way's plate on the map of the trip: its name, and the risk and the gain in one line. */
+export function wayLabel(w: { kind: WayKind; family?: string }): { title: string; text: string } {
+  const info = wayInfo(w);
+  return { title: info.name, text: `${info.risk}: ${info.gain}` };
 }
-
-/** What the Captain calls out when choosing the side path. */
-const FORK_SHOUT: Partial<Record<ForkKind, string>> = { ruins: 'To the tower!', camp: 'Clear that camp!', stranger: 'Someone needs help!', shrine: 'To the shrine!' };
 
 /** Rough threat of one enemy: health x damage, with armor counted. A Goblin Spearman is about 220. */
 export function enemyThreat(e: EnemyDef): number {
@@ -630,7 +752,10 @@ export function createSim(params: SimParams): Sim {
   const height = 1800;
   // A siege's approach is short: most of the time goes on the battle.
   // (A dungeon trip's trail is shorter: the dungeon itself is the long part.)
-  const target = WALK_SPEED * durationSec * (siege ? 0.45 : o.focus === 'explore' ? 0.5 : 0.42) * (params.site?.kind === 'dungeon' && !siege ? 0.55 : 1);
+  // The heart: where this trail is going. (A party sent after a site the scouts found goes for that instead,
+  // and the tutorial's first trip is a plain walk.)
+  const heartDef = !siege && !params.site && !params.safe ? heartOf(region) : null;
+  const target = WALK_SPEED * durationSec * (siege ? 0.45 : o.focus === 'explore' ? 0.5 : 0.42) * (params.site?.kind === 'dungeon' && !siege ? 0.55 : 1) * (heartDef ? HEART_TRAIL : 1);
   const path: Pt[] = [{ x: 260, y: height / 2 }];
   const pathLen = [0];
   const push = (p: Pt) => {
@@ -656,7 +781,7 @@ export function createSim(params: SimParams): Sim {
   let bi = 0;
   const forks: Fork[] = [];
   let mainLen = 0;
-  while (mainLen < target) {
+  while (mainLen < target - (heartDef ? HEART_REACH : 0)) {
     const last = path[path.length - 1];
     const next = { x: last.x + rng.range(380, 520), y: Math.max(260, Math.min(height - 260, last.y + rng.range(-260, 260))) };
     const segLen = dist(last, next);
@@ -664,29 +789,71 @@ export function createSim(params: SimParams): Sim {
     mainLen += segLen;
     if (bi < branches.length && mainLen >= target * branches[bi].f) {
       const hoard = branches[bi++].hoard;
-      const reach = hoard ? 125 : 220;
-      // Branch sideways, away from the nearer map edge, then come back.
-      const prev = path[path.length - 2];
-      const len = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
-      const nx = -(next.y - prev.y) / len;
-      const ny = (next.x - prev.x) / len;
-      const sign = next.y + ny * 300 > height - 200 || next.y + ny * 300 < 200 ? -1 : 1;
-      const mid = { x: next.x + nx * sign * reach + rng.range(-40, 40), y: next.y + ny * sign * reach };
-      const far = { x: next.x + nx * sign * reach * 2 + rng.range(-60, 60), y: next.y + ny * sign * reach * 2 };
       const at = pathLen[pathLen.length - 1];
-      push(mid);
-      push(far);
-      const poiDist = pathLen[pathLen.length - 1];
-      push({ ...mid });
-      push({ ...next });
-      forks.push({
-        id: forks.length, kind: hoard ? 'hoard' : rng.pick(FORK_KINDS), at, spurEnd: pathLen[pathLen.length - 1], poiDist,
-        x: next.x, y: next.y, poi: far, decided: null, arrived: false,
-      });
+      if (hoard) {
+        // A chest's side path: out sideways, away from the nearer map edge, and back to the same spot.
+        const reach = 125;
+        const prev = path[path.length - 2];
+        const len = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
+        const nx = -(next.y - prev.y) / len;
+        const ny = (next.x - prev.x) / len;
+        const sign = next.y + ny * 300 > height - 200 || next.y + ny * 300 < 200 ? -1 : 1;
+        const mid = { x: next.x + nx * sign * reach + rng.range(-40, 40), y: next.y + ny * sign * reach };
+        const far = { x: next.x + nx * sign * reach * 2 + rng.range(-60, 60), y: next.y + ny * sign * reach * 2 };
+        push(mid);
+        push(far);
+        const poiDist = pathLen[pathLen.length - 1];
+        push({ ...mid });
+        push({ ...next });
+        forks.push({ id: forks.length, kind: 'hoard', at, spurEnd: pathLen[pathLen.length - 1], poiDist, x: next.x, y: next.y, poi: far, decided: null, arrived: false });
+      } else {
+        // A crossroads: the trail parts into two ways that bow away from each other and meet again further
+        // on. Which of them runs above the other is chance. (A siege's approach: the road, or through a camp.)
+        const midY = Math.max(460, Math.min(height - 460, next.y + rng.range(-70, 70)));
+        const end = { x: next.x + rng.range(760, 880), y: 2 * midY - next.y };
+        const span = dist(next, end);
+        const ux = (end.x - next.x) / span;
+        const uy = (end.y - next.y) / span;
+        const side = rng.pick([-1, 1]);
+        const kinds: [WayKind, WayKind] = siege ? ['road', 'camp'] : [rng.weighted(SAFE_WAYS), rng.weighted(BOLD_WAYS)];
+        // How far each way bows out: the plain road hardly at all (it is the quick way).
+        const bow = (k: WayKind) => (k === 'road' ? rng.range(110, 150) : rng.range(250, 300));
+        const line = (s: number, r: number): Pt[] => [0.25, 0.5, 0.75].map((t) => {
+          const k = Math.sin(Math.PI * t) * r * s;
+          return { x: next.x + ux * span * t - uy * k, y: next.y + uy * span * t + ux * k };
+        });
+        const lay = (kind: WayKind, pts: Pt[]): Way => {
+          const from = pathLen[pathLen.length - 1];
+          push({ ...pts[0] });
+          push({ ...pts[1] });
+          const poiDist = pathLen[pathLen.length - 1];
+          push({ ...pts[2] });
+          push({ ...end });
+          return { kind, from, to: pathLen[pathLen.length - 1], poiDist, poi: pts[1], pts: [next, ...pts, end], arrived: false };
+        };
+        const safePts = line(-side, bow(kinds[0]));
+        const boldPts = line(side, bow(kinds[1]));
+        // On the path the bolder way comes first; then the safer way backwards (never walked: it only brings
+        // the line back to the crossroads, so that everything drawn is a real way); then the safer way.
+        const bold = lay(kinds[1], boldPts);
+        for (const p of [...safePts].reverse()) push({ ...p });
+        push({ ...next });
+        const safe = lay(kinds[0], safePts);
+        forks.push({
+          id: forks.length, kind: bold.kind, at, spurEnd: pathLen[pathLen.length - 1], poiDist: bold.poiDist,
+          x: next.x, y: next.y, poi: bold.poi, decided: null, arrived: false, ways: [safe, bold], end,
+        });
+        // Either way is a stretch of the trail, so it counts toward the trail's length.
+        mainLen += span;
+      }
     }
   }
-  // Siege side paths always lead to goblin camps.
-  if (siege) for (const f of forks) f.kind = 'camp';
+  // The last stretch runs from the heart's door to the heart itself, at the very end of the trail.
+  const doorAt = pathLen[pathLen.length - 1];
+  if (heartDef) {
+    const last = path[path.length - 1];
+    push({ x: last.x + rng.range(HEART_REACH - 40, HEART_REACH + 30), y: Math.max(300, Math.min(height - 300, last.y + rng.range(-110, 110))) });
+  }
   const width = Math.max(...path.map((p) => p.x)) + 300;
 
   const sim: Sim = {
@@ -772,7 +939,7 @@ export function createSim(params: SimParams): Sim {
   if (has('thornkin') && FOREST_BIOMES.includes(region.biome)) sim.stealth = true;
   const secrets = SECRET_PATHS.filter((p) => has(p.tribe) && p.biomes.includes(region.biome));
   const sideForks = forks.filter((f) => f.kind !== 'hoard');
-  if (secrets.length && sideForks.length && !siege) sideForks[0].kind = rng.pick(secrets).kind;
+  if (secrets.length && sideForks.length && !siege) sideForks[0].kind = sideForks[0].ways![1].kind = rng.pick(secrets).kind;
   // Curious heroes spot more.
   const curious = party.filter((u) => u.personality === 'curious').length;
   sim.findInterval = [Math.max(10, 18 - 4 * curious), Math.max(16, 28 - 4 * curious)];
@@ -827,7 +994,8 @@ export function createSim(params: SimParams): Sim {
   const chestKinds = new Map<number, ChestKind>();
   for (const f of forks) {
     if (f.kind !== 'hoard') continue;
-    const r = rng.next();
+    // (With three acts, chests near town tend to be crates and the deep keeps the strongboxes.)
+    const r = rng.next() + (heartDef ? (f.at / pathLen[pathLen.length - 1] - 0.4) * 0.5 : 0);
     chestKinds.set(f.id, r < 0.18 ? 'crate' : r < 0.62 ? 'chest' : r < 0.9 ? 'strongbox' : 'ornate');
   }
   const guardedChests = [...chestKinds.values()].filter((k) => k !== 'crate').length;
@@ -857,7 +1025,8 @@ export function createSim(params: SimParams): Sim {
     }
     return g;
   };
-  const mainSpan = totalLen - forks.reduce((a, f) => a + (f.spurEnd - f.at), 0);
+  // (Everything set down "so far along the trail" goes before the heart's door.)
+  const mainSpan = totalLen - forks.reduce((a, f) => a + (f.spurEnd - f.at), 0) - (heartDef ? totalLen - doorAt : 0);
   const poolWeight = region.enemyPool.reduce((a, p) => a + p.weight, 0);
   const pool = sim.area.kind === 'corrupted'
     ? [...region.enemyPool, { id: 'wisp', weight: poolWeight * 0.25 }, { id: 'banshee', weight: poolWeight * 0.15 }]
@@ -869,18 +1038,23 @@ export function createSim(params: SimParams): Sim {
     if (landlocked) pool.push({ id: 'dire_wolf', weight: poolWeight * 0.15 });
   }
   if (sim.season === 'winter' && !siege && landlocked && region.biome !== 'badlands') pool.push({ id: 'frost_wolf', weight: poolWeight * 0.2 });
-  for (let g = 0; g < groupCount; g++) {
-    const frac = 0.14 + (0.8 * (g + rng.range(0.2, 0.8))) / groupCount;
+  // Three acts on a trip with a heart: in the approach the bands are one smaller and carry less, in the
+  // deep they are at full strength with a full purse, and the heart, the hard fight, takes the place of the last two
+  // bands (the one no party used to reach, and one more: the trail is shorter, so there is less walking to rest on).
+  const trailGroups = heartDef ? Math.max(2, groupCount - 2) : groupCount;
+  for (let g = 0; g < trailGroups; g++) {
+    const frac = 0.14 + (0.8 * (g + rng.range(0.2, 0.8))) / trailGroups;
     const { p, dir } = pointAt(sim, Math.min(totalLen - 50, offSpur(frac * mainSpan)));
     const side = rng.range(-110, 110);
-    spawnGroup(p.x - dir.y * side, p.y + dir.x * side, pool,
-      sized(rng.int(region.groupSize[0], region.groupSize[1]) + stanceGroupMod(o) + (sim.cap.groupSize ?? 0), pool));
+    const base = rng.int(region.groupSize[0], region.groupSize[1]) + stanceGroupMod(o) + (sim.cap.groupSize ?? 0);
+    const act = heartDef && frac < DEEP_FROM ? -1 : 0;
+    spawnGroup(p.x - dir.y * side, p.y + dir.x * side, pool, sized(heartDef ? Math.max(2, base + act) : base, pool), !heartDef ? 1 : frac < DEEP_FROM ? 0.75 : 1);
   }
   // Encounters: set pieces that take the place of some of those groups (not on sieges or the first trips).
   // The hand: what this trip is dealt from the area's deck (see core/deck).
   if (!siege && !PLAIN_AREAS.has(region.id)) sim.hand = deal(rng, params.deck ?? fullDeck(region), handSize(durationSec, o.focus, curiousCount), o.focus);
   if (!siege && !sim.safe && !PLAIN_AREAS.has(region.id)) {
-    const ctx = { trailGroups: sim.groups.map((g) => g.id), pool, mainSpan, offSpur, totalLen, durationSec };
+    const ctx = { trailGroups: sim.groups.map((g) => g.id), pool, mainSpan, offSpur, totalLen: heartDef ? doorAt : totalLen, durationSec };
     setupEncounters(sim, ctx);
     setupRopeBridge(sim, ctx);
     setupFindSet(sim, ctx);
@@ -928,6 +1102,37 @@ export function createSim(params: SimParams): Sim {
     sim.area.groups.push(g.id);
     sim.area.site = at;
     sim.morale -= 10;
+  }
+
+  // The heart, at the very end of the trail: its keeper (the toughest of the family that holds this land,
+  // grown great, with a name of its own), its guards, and behind them the heart's hoard. Nothing there
+  // stirs until the Captain has decided at the door.
+  if (heartDef) {
+    const end = path[path.length - 1];
+    const own = region.enemyPool.filter((e) => ENEMY_BY_ID[e.id]?.family === heartDef.family && !ENEMY_BY_ID[e.id].structure);
+    const kin = own.length ? own : region.enemyPool;
+    const big = kin.map((x) => ENEMY_BY_ID[x.id]).reduce((a, b) => (b.hp > a.hp ? b : a));
+    const lair = spawnGroup(end.x + 50, end.y - 10, [{ id: big.id, weight: 1 }], 1, 2);
+    const keeper = sim.units.find((u) => u.group === lair.id)!;
+    keeper.x = keeper.homeX = end.x + 50;
+    keeper.y = keeper.homeY = end.y - 10;
+    keeper.hp = keeper.maxHp = keeper.maxHp * KEEPER_HP;
+    keeper.atk *= KEEPER_ATK;
+    keeper.xp *= 3;
+    keeper.name = heartTitle({ place: heartDef.keeper });
+    keeper.boss = true;
+    keeper.big = true;
+    const guards = spawnGroup(end.x - 40, end.y + 80, kin, sized(region.groupSize[0], kin), 1);
+    for (const g of [lair, guards]) Object.assign(g, { held: true, announced: true, heart: true, family: heartDef.family });
+    const chest = sim.chests.length;
+    sim.chests.push({ id: chest, x: end.x + 130, y: end.y - 90, gold: Math.round(rng.range(18, 26) * region.tier), taken: false, kind: 'ornate', heart: true });
+    sim.heart = {
+      place: heartDef.place, keeper: heartDef.keeper, family: heartDef.family, art: heartDef.art, doorText: heartDef.door, takenText: heartDef.taken,
+      at: doorAt + 40, door: pointAt(sim, doorAt + 40).p, x: end.x, y: end.y, groups: [lair.id, guards.id], unit: keeper.id, chest, decided: null, taken: false,
+    };
+    const deepAt = offSpur(DEEP_FROM * mainSpan);
+    const dp = pointAt(sim, deepAt).p;
+    sim.deep = { at: deepAt, x: dp.x, y: dp.y, entered: false };
   }
 
   // The chests, each at the end of its side path; all but crates have guards standing between it and the trail.
@@ -997,8 +1202,10 @@ export function createSim(params: SimParams): Sim {
     const hk = PLAIN_AREAS.has(region.id) ? null : hazardFor(region.biome, sim.season);
     if (hk) {
       const start = rng.range(0.2, 0.42) * mainSpan;
-      const from = offSpur(start);
-      const to = offSpur(start + rng.range(380, 520));
+      const len = rng.range(380, 520);
+      // (Kept clear of crossroads: a hazard lies on the one trail, never on a way the party may not take.)
+      const from = clearStretch(forks, offSpur(start), len);
+      const to = Math.min(totalLen - 60, from + len);
       const { p } = pointAt(sim, from);
       sim.hazards.push({ kind: hk, from, to, entered: false, x: p.x, y: p.y });
       // Fog: monsters waiting in it strike harder.
@@ -1014,22 +1221,29 @@ export function createSim(params: SimParams): Sim {
     }
   }
 
-  // What waits at the end of each side path.
+  // What waits along each crossroads' bolder way. (The safer ways hold no monsters: a shrine, someone
+  // calling for help, or nothing at all.)
   for (const f of forks) {
     if (f.kind === 'ruins') {
-      for (let i = 0; i < 2; i++) sim.chests.push({ id: sim.chests.length, x: f.poi.x + rng.range(-60, 60), y: f.poi.y + rng.range(-40, 40), gold: Math.round(rng.range(14, 24) * region.tier), taken: false });
+      for (let i = 0; i < 2; i++) sim.chests.push({ id: sim.chests.length, x: f.poi.x + rng.range(-60, 60), y: f.poi.y + rng.range(-40, 40), gold: Math.round(rng.range(14, 24) * region.tier), taken: false, forkId: f.id });
       spawnGroup(f.poi.x + 70, f.poi.y + 60, region.enemyPool, sized(rng.int(region.groupSize[0], region.groupSize[1]), region.enemyPool)).forkId = f.id;
     } else if (f.kind === 'camp') {
       const fam = ENEMY_BY_ID[rng.weighted(region.enemyPool.map((x) => ({ weight: x.weight, value: x.id })))].family;
       const pool = region.enemyPool.filter((e) => ENEMY_BY_ID[e.id].family === fam);
       f.family = fam;
+      if (f.ways) f.ways[1].family = fam;
       spawnGroup(f.poi.x, f.poi.y + 80, pool, sized(region.groupSize[1] + 2, pool), 1.6).forkId = f.id;
-      sim.chests.push({ id: sim.chests.length, x: f.poi.x + 40, y: f.poi.y - 50, gold: Math.round(rng.range(20, 30) * region.tier), taken: false });
+      sim.chests.push({ id: sim.chests.length, x: f.poi.x + 40, y: f.poi.y - 50, gold: Math.round(rng.range(20, 30) * region.tier), taken: false, forkId: f.id });
+    } else if (f.kind === 'lost') {
+      // Something has made the overgrown track its home. Whether a treasure lies there too is only
+      // known once the party stands on the spot (see arriveAtWay).
+      spawnGroup(f.poi.x + 50, f.poi.y + 40, region.enemyPool, sized(rng.int(region.groupSize[0], region.groupSize[1]), region.enemyPool)).forkId = f.id;
     }
   }
 
   log(sim, `The party set out for ${region.name}${sim.captainId ? `, ${unitById(sim, sim.captainId)!.name} leading (${captainStyle(unitById(sim, sim.captainId)!.defId!).name.toLowerCase()})` : ''}.`);
   if (sim.site) log(sim, `They are going for ${sim.site.name}, as the scouts reported.`);
+  if (sim.heart) log(sim, `The trail runs to ${sim.heart.place}, the heart of ${region.name}, where ${sim.heart.keeper} keeps the best of what there is to take.`);
   if (sim.area.kind === 'infested') log(sim, `${region.name} is infested: a goblin camp sits right across the trail.`);
   if (sim.area.kind === 'corrupted') log(sim, `A fae gloom hangs over ${region.name}. Spirits drift between the trees, and spirits are low.`);
   if (sim.area.kind === 'besieged') log(sim, `Smoke on the horizon: warbands from Gnashgut's Fortress are raiding ${region.name}.`);
@@ -1793,7 +2007,7 @@ export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
   }
   // Greedy heroes slip off to open chests, even mid-fight.
   if (u.personality === 'greedy') {
-    const chest = sim.chests.find((c) => !c.taken && dist(u, c) < 320 && (!c.hoard || sim.forks.some((f) => f.chestId === c.id && f.decided === 'take')));
+    const chest = sim.chests.find((c) => !c.taken && !c.heart && dist(u, c) < 320 && (!c.hoard || sim.forks.some((f) => f.chestId === c.id && f.decided === 'take')) && !(c.forkId !== undefined && offRoute(sim, c.forkId)));
     if (chest) {
       if (dist(u, chest) < 30) {
         takeChest(sim, chest, `${u.name} slipped off mid-fight to pry open a chest`);
@@ -1978,6 +2192,7 @@ export function gain(sim: Sim, m: Material, n: number) {
 
 function takeChest(sim: Sim, c: Chest, lead = 'A chest by the path', itemBonus = 0) {
   if (c.vault) return openVault(sim, c);
+  if (c.heart) return openHeart(sim, c);
   c.taken = true;
   c.gold = Math.round(c.gold * boon(sim, 'fortune') * sim.chestGold);
   sim.gold += c.gold;
@@ -2085,11 +2300,24 @@ export function pieceName(type: PackType, n = 1): string {
 
 // ---- Crossroads ----
 
-const FORK_TEXT: Partial<Record<ForkKind, { sign: string; take: string; skip: string }>> = {
-  ruins: { sign: 'a side path toward a ruined tower', take: 'turned off toward the ruined tower', skip: 'kept to the road past the ruins' },
-  camp: { sign: 'smoke rising from a camp', take: 'led the party toward the camp, weapons drawn', skip: 'gave the camp a wide berth' },
-  stranger: { sign: 'someone calling for help off the road', take: 'went to see who was calling', skip: 'pretended not to hear the calls' },
-  shrine: { sign: 'an old shrine up a mossy path', take: 'climbed the mossy path to the shrine', skip: 'walked past the shrine' },
+// A crossroads splits the trail in two: a safer way and a bolder one. Nobody walks both. The Captain
+// picks by who they are (a greedy one goes where the treasure might be, a cowardly one keeps to the
+// road), nudged by the orders, the rest of the party and how hurt everyone is; the Guildmaster's
+// waypoint overrules them.
+
+/** What the party sees of a way from the crossroads, what the chronicle says of taking it, and what the Captain calls out. */
+const WAY_TEXT: Record<Exclude<WayKind, SecretKind>, { sign: string; take: string; shout: string }> = {
+  road: { sign: 'the old road running straight on', take: 'kept to the road', shout: 'Keep to the road.' },
+  shrine: { sign: 'a mossy path up to an old shrine', take: 'climbed the mossy path to the shrine', shout: 'To the shrine!' },
+  stranger: { sign: 'someone calling for help down a side track', take: 'went to see who was calling', shout: 'Someone needs help!' },
+  ruins: { sign: 'a track toward a ruined tower', take: 'turned off toward the ruined tower', shout: 'To the tower!' },
+  camp: { sign: 'smoke rising from a camp', take: 'led the party toward the camp, weapons drawn', shout: 'Clear that camp!' },
+  lost: { sign: 'an overgrown track nobody had walked in years', take: 'pushed into the overgrown track', shout: 'Something\'s down there!' },
+};
+
+/** How the chronicle names a Captain's nature beside their name. */
+const NATURE: Record<Personality, string> = {
+  reckless: 'reckless', cowardly: 'cowardly', shy: 'shy', protective: 'protective', gloryhound: 'a glory hound', greedy: 'greedy', curious: 'curious', steady: 'steady',
 };
 
 const CAMP_SIGN: Record<string, string> = {
@@ -2103,40 +2331,101 @@ const CAMP_SIGN: Record<string, string> = {
   'Fire and ash': 'smoke and the glow of a fire camp',
 };
 
-const PREF: Record<Personality, Partial<Record<ForkKind, number>>> = {
-  reckless: { ruins: 0, camp: 3, stranger: 0, shrine: -1 },
-  cowardly: { ruins: 0, camp: -3, stranger: -1, shrine: 1 },
-  shy: { ruins: 0, camp: -2, stranger: -1, shrine: 1 },
-  protective: { ruins: 0, camp: 0, stranger: 3, shrine: 1 },
-  gloryhound: { ruins: 1, camp: 3, stranger: -1, shrine: 0 },
-  greedy: { ruins: 3, camp: 1, stranger: 1, shrine: -1 },
-  curious: { ruins: 2, camp: 1, stranger: 2, shrine: 2 },
-  steady: { ruins: 0, camp: 0, stranger: 0, shrine: 0 },
+/** How much each kind of hero likes each kind of way (0 where nothing is said). */
+const PREF: Record<Personality, Partial<Record<WayKind, number>>> = {
+  reckless: { road: -1, camp: 3, shrine: -1, lost: 1 },
+  cowardly: { road: 2, ruins: -1, camp: -3, stranger: -1, shrine: 1, lost: -2 },
+  shy: { road: 1, camp: -2, stranger: -1, shrine: 1, lost: -1 },
+  protective: { stranger: 3, shrine: 1 },
+  gloryhound: { road: -1, ruins: 1, camp: 3, stranger: -1, lost: 1 },
+  greedy: { road: -1, ruins: 3, camp: 1, stranger: 1, shrine: -1, lost: 3 },
+  curious: { road: -1, ruins: 2, camp: 1, stranger: 2, shrine: 2, lost: 3 },
+  steady: {},
 };
 
-/** How much a hero wants to take this side path (positive = yes). */
-export function heroForkOpinion(u: Unit, f: Fork, partyHurt: boolean): number {
-  let v = PREF[u.personality ?? 'steady'][f.kind] ?? 0;
-  if (f.kind === 'camp' && u.grudge && u.grudge === f.family) v += 3;
-  if (partyHurt && f.kind === 'camp') v -= 2;
-  if (partyHurt && f.kind === 'shrine') v += 2;
+/** How much a hero likes a way: their nature, an old grudge, and how hurt the party is. */
+export function heroWayOpinion(u: Unit, way: { kind: WayKind; family?: string }, partyHurt: boolean): number {
+  let v = PREF[u.personality ?? 'steady'][way.kind] ?? 0;
+  if (way.kind === 'camp' && u.grudge && u.grudge === way.family) v += 3;
+  if (partyHurt && way.kind === 'camp') v -= 2;
+  if (partyHurt && (way.kind === 'ruins' || way.kind === 'lost')) v -= 1;
+  if (partyHurt && way.kind === 'shrine') v += 2;
   return v;
 }
 
-/** What the orders say about this side path. */
-export function ordersForkScore(o: Orders, f: Fork): number {
+/** What the orders say about a way. */
+export function ordersWayScore(o: Orders, kind: WayKind): number {
+  if (kind === 'road') return 0;
   let v = 0;
-  if (o.focus === 'treasure' && f.kind === 'ruins') v += 2;
-  if (o.focus === 'hunt' && f.kind === 'camp') v += 2;
-  if (o.focus === 'gather' && f.kind === 'ruins') v += 1;
+  if (o.focus === 'treasure' && (kind === 'ruins' || kind === 'lost')) v += 2;
+  if (o.focus === 'hunt' && kind === 'camp') v += 2;
+  if (o.focus === 'gather' && kind === 'ruins') v += 1;
   if (o.focus === 'explore') v += 1;
-  if (o.stance === 'bold') v += f.kind === 'camp' ? 2 : 0.5;
-  if (o.stance === 'cautious') v += f.kind === 'camp' ? -2 : f.kind === 'shrine' ? 1 : -0.5;
+  if (o.stance === 'bold') v += kind === 'camp' ? 2 : 0.5;
+  if (o.stance === 'cautious') v += kind === 'camp' ? -2 : kind === 'shrine' ? 1 : -0.5;
   return v;
+}
+
+/** How much more a hero wants the bolder way of a crossroads than the safer one (above zero: the bolder). */
+export function heroForkOpinion(u: Unit, f: Fork, partyHurt: boolean): number {
+  return f.ways ? heroWayOpinion(u, f.ways[1], partyHurt) - heroWayOpinion(u, f.ways[0], partyHurt) : 0;
+}
+
+/** What the orders say about a crossroads (above zero: the bolder way). */
+export function ordersForkScore(o: Orders, f: Fork): number {
+  return f.ways ? ordersWayScore(o, f.ways[1].kind) - ordersWayScore(o, f.ways[0].kind) : 0;
+}
+
+/** Whoever decides at a crossroads: the Captain, or the first hero standing. */
+function crossroadsLeader(sim: Sim): Unit | undefined {
+  const captain = unitById(sim, sim.captainId);
+  return captain && captain.alive ? captain : liveHeroes(sim)[0];
+}
+
+/** What tips a crossroads: the Captain's own nature, an old grudge of theirs, the rest of the party, or the Guildmaster's orders. */
+export type LeanWhy = 'captain' | 'grudge' | 'party' | 'orders';
+
+/**
+ * How a crossroads weighs up right now: above zero for the bolder way, below for the safer one.
+ * The Captain's own nature counts most, then the orders, then the others' mood; a hurt party thinks
+ * twice about a camp. `why` names whichever of the three pulls hardest toward the way chosen.
+ */
+function weighFork(sim: Sim, f: Fork): { score: number; why: LeanWhy } {
+  const party = liveHeroes(sim);
+  const leader = crossroadsLeader(sim);
+  const hurt = partyHpPct(sim) < 60;
+  const own = (leader ? heroForkOpinion(leader, f, hurt) : 0) * 1.5 + (hurt && f.kind === 'camp' ? -2 : 0);
+  const mood = party.filter((u) => u !== leader).reduce((a, u) => a + heroForkOpinion(u, f, hurt), 0) * 0.3;
+  const ordered = ordersForkScore(sim.orders, f);
+  const score = ordered + own + mood;
+  const s = score < 0 ? -1 : 1;
+  const why: LeanWhy = s * own > 0 && s * own >= s * mood && s * own >= s * ordered ? 'captain' : s * ordered > 0 && s * ordered >= s * mood ? 'orders' : 'party';
+  // (A Captain with a score to settle heads for that family's camp whatever their nature.)
+  const grudge = why === 'captain' && s > 0 && f.kind === 'camp' && !!leader?.grudge && leader.grudge === f.family;
+  return { score, why: grudge ? 'grudge' : why };
+}
+
+/**
+ * Which way the Captain is leaning before the party gets there, for the road-ahead panel: 'take' the
+ * bolder way, 'skip' for the safer one, or null when they are torn (it could go either way); and why.
+ */
+export function captainLean(sim: Sim, f: Fork): { way: 'take' | 'skip' | null; why: LeanWhy } {
+  if (!f.ways) return { way: null, why: 'captain' };
+  if (SECRET_BY_KIND[f.kind as SecretKind]) return { way: 'take', why: 'captain' };
+  const { score, why } = weighFork(sim, f);
+  return { way: Math.abs(score) <= 0.5 ? null : score > 0 ? 'take' : 'skip', why };
+}
+
+function waySign(w: Way): string {
+  const secret = SECRET_BY_KIND[w.kind as SecretKind];
+  if (secret) return secret.sign;
+  const t = WAY_TEXT[w.kind as Exclude<WayKind, SecretKind>];
+  return w.kind === 'camp' ? CAMP_SIGN[w.family ?? ''] ?? t.sign : t.sign;
 }
 
 function decideFork(sim: Sim, f: Fork) {
   if (f.kind === 'hoard') return decideHoard(sim, f);
+  const [safe, bold] = f.ways!;
   const party = liveHeroes(sim);
   const secret = SECRET_BY_KIND[f.kind as SecretKind];
   if (secret) {
@@ -2147,28 +2436,33 @@ function decideFork(sim: Sim, f: Fork) {
     if (guides[0]) sim.events.push({ t: 'shout', id: party.find((u) => u.name === guides[0])!.id, text: 'This way!' });
     return;
   }
+  const signs = `one way, ${waySign(safe)}; the other, ${waySign(bold)}`;
   const wp = sim.waypoints[`fork:${f.id}`];
   if (wp) {
     f.decided = wp;
-    const t = FORK_TEXT[f.kind]!;
-    const sign = f.kind === 'camp' ? CAMP_SIGN[f.family ?? ''] ?? t.sign : t.sign;
-    log(sim, `A crossroads: ${sign}. The Guildmaster had marked it on the map: ${wp === 'take' ? 'take the side path' : 'keep to the road'}.`);
+    log(sim, `A crossroads: ${signs}. The Guildmaster had marked it on the map: ${wayInfo(wp === 'take' ? bold : safe).name.toLowerCase()}.`);
     return;
   }
-  const captain = unitById(sim, sim.captainId);
-  const leader = captain && captain.alive ? captain : party[0];
+  const leader = crossroadsLeader(sim);
   const hurt = partyHpPct(sim) < 60;
   const others = party.filter((u) => u !== leader);
-  const own = leader ? heroForkOpinion(leader, f, hurt) : 0;
-  const mood = others.reduce((a, u) => a + heroForkOpinion(u, f, hurt), 0);
-  let score = ordersForkScore(sim.orders, f) + own * 1.5 + mood * 0.3 + (hurt && f.kind === 'camp' ? -2 : 0);
-  if (Math.abs(score) <= 0.5) score = sim.rng.chance(0.5) ? 1 : -1;
+  const weighed = weighFork(sim, f);
+  // Too close to call: a coin decides.
+  const torn = Math.abs(weighed.score) <= 0.5;
+  const score = torn ? (sim.rng.chance(0.5) ? 1 : -1) : weighed.score;
   f.decided = score > 0 ? 'take' : 'skip';
+  const way = f.decided === 'take' ? bold : safe;
   const name = leader?.name ?? 'The party';
-  const text = FORK_TEXT[f.kind]!;
-  const signText = f.kind === 'camp' ? CAMP_SIGN[f.family ?? ''] ?? text.sign : text.sign;
-  log(sim, `A crossroads: ${signText}. ${name}${leader?.id === sim.captainId ? ' (Captain)' : ''} ${f.decided === 'take' ? text.take : text.skip}.`);
-  if (leader) sim.events.push({ t: 'shout', id: leader.id, text: f.decided === 'take' ? FORK_SHOUT[f.kind] ?? 'This way!' : 'Keep to the road.' });
+  const text = WAY_TEXT[way.kind as Exclude<WayKind, SecretKind>];
+  const isCaptain = leader?.id === sim.captainId;
+  // Who really chose: the Captain being who they are, the others talking them round, or the orders.
+  const how = torn ? `${isCaptain ? ' (Captain)' : ''} could not choose, tossed a coin and`
+    : weighed.why === 'captain' ? (isCaptain ? ` (Captain, ${NATURE[leader!.personality ?? 'steady']})` : '')
+      : weighed.why === 'grudge' ? `${isCaptain ? ' (Captain)' : ''} had a score to settle and`
+        : weighed.why === 'orders' ? `${isCaptain ? ' (Captain)' : ''} followed the Guildmaster's orders and`
+          : `${isCaptain ? ' (Captain)' : ''} let the others have their way and`;
+  log(sim, `A crossroads: ${signs}. ${name}${how} ${text.take}.`);
+  if (leader) sim.events.push({ t: 'shout', id: leader.id, text: text.shout });
   // Strong disagreement is grumbled about; strong agreement lifts spirits.
   const sign = f.decided === 'take' ? 1 : -1;
   for (const u of others) {
@@ -2186,17 +2480,162 @@ function decideFork(sim: Sim, f: Fork) {
   if (sim.fiveTribe === 'dawnwings') sim.morale = Math.max(80, sim.morale);
 }
 
-function arriveAtFork(sim: Sim, f: Fork) {
-  f.arrived = true;
-  if (f.kind === 'hoard') return arriveHoard(sim, f);
+// ---- The heart's door ----
+
+/** How a trip's heart ended up: taken, turned back from at the door, gone into and not taken, or never reached. */
+export type HeartState = 'taken' | 'turned' | 'lost' | 'unreached';
+export function heartState(h: SimHeart): HeartState {
+  return h.taken ? 'taken' : h.decided === 'skip' ? 'turned' : h.decided === 'take' ? 'lost' : 'unreached';
+}
+
+/** How keen each kind of hero is to go into the heart. */
+const PRESS: Record<Personality, number> = { reckless: 3, gloryhound: 3, greedy: 2, curious: 1, steady: 0, protective: -1, shy: -1.5, cowardly: -3 };
+
+/** What tips the choice at the heart's door: the Captain's nature, the others, the orders, or the state the party is in. */
+export type HeartWhy = 'captain' | 'party' | 'orders' | 'fresh' | 'hurt';
+
+/**
+ * How going into the heart weighs up right now: above zero to go in, below to turn back.
+ * The Captain's nature, the others' mood, the orders, and above all the state of the party: a fresh
+ * party is drawn in, a battered one is not, and nobody is keen with a hero down or where the dead stay dead.
+ */
+function weighHeart(sim: Sim): { score: number; why: HeartWhy } {
   const party = liveHeroes(sim);
-  const secret = SECRET_BY_KIND[f.kind as SecretKind];
+  const leader = crossroadsLeader(sim);
+  const hp = partyHpPct(sim);
+  const down = heroes(sim).filter((u) => !u.alive).length;
+  const charge = sim.units.some((u) => u.key === 'traveller' && u.alive && !u.parked);
+  const state = (hp >= 85 ? 2 : hp >= 75 ? 1 : hp >= 60 ? -1 : hp >= 45 ? -3 : -5) - down * 1.5 - (sim.region.skull ? 1.5 : 0) - (charge ? 1.5 : 0);
+  const own = leader ? PRESS[leader.personality ?? 'steady'] : 0;
+  const mood = party.filter((u) => u !== leader).reduce((a, u) => a + PRESS[u.personality ?? 'steady'], 0) * 0.25;
+  const o = sim.orders;
+  const ordered = (o.stance === 'bold' ? 2 : o.stance === 'cautious' ? -2 : 0) + (o.focus === 'hunt' || o.focus === 'treasure' ? 1 : 0) + (o.goal === 'clear' ? 2 : 0);
+  const score = own + mood + ordered + state;
+  const s = score < 0 ? -1 : 1;
+  const pulls: [HeartWhy, number][] = [['captain', s * own], ['orders', s * ordered], [s > 0 ? 'fresh' : 'hurt', s * state], ['party', s * mood]];
+  const why = pulls.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  return { score, why };
+}
+
+/** Whether the Captain is minded to go into the heart, before the party gets to its door (null: it could go either way); and why. */
+export function heartLean(sim: Sim): { way: 'take' | 'skip' | null; why: HeartWhy } {
+  const { score, why } = weighHeart(sim);
+  return { way: Math.abs(score) <= 0.5 ? null : score > 0 ? 'take' : 'skip', why };
+}
+
+/** The second act begins: past here the bands are bigger and the pickings richer. */
+function enterDeep(sim: Sim) {
+  sim.deep!.entered = true;
+  log(sim, `Past the last boundary stone the land grew wilder: this was the deep of ${sim.region.name}, where the bands run bigger and the pickings richer.`);
+  const party = liveHeroes(sim);
+  const uneasy = party.find((u) => u.personality === 'cowardly') ?? party.find((u) => u.personality === 'shy');
+  const keen = party.find((u) => u.personality === 'greedy' || u.personality === 'gloryhound' || u.personality === 'reckless');
+  if (uneasy) sim.events.push({ t: 'shout', id: uneasy.id, text: 'It\'s too quiet.' });
+  else if (keen) sim.events.push({ t: 'shout', id: keen.id, text: 'Now it gets good.' });
+}
+
+/** One line for the road-ahead panel: what the Captain means to do at the heart's door, and why. */
+export function heartForecast(sim: Sim): string {
+  const leader = crossroadsLeader(sim);
+  const name = leader?.name ?? 'The Captain';
+  const { way, why } = heartLean(sim);
+  if (!way) return `${name} is weighing it: it could go either way.`;
+  const go = way === 'take';
+  switch (why) {
+    case 'captain': return `${name} is ${NATURE[leader?.personality ?? 'steady']} and will ${go ? 'go in' : 'turn back'}.`;
+    case 'orders': return `${name} follows your orders: ${go ? 'in they go' : 'no further'}.`;
+    case 'party': return `The others are talking ${name} round: ${go ? 'in they go' : 'home it is'}.`;
+    case 'fresh': return `The party is in good shape: ${name} will lead them in.`;
+    default: return `The party is too hurt: ${name} will turn back.`;
+  }
+}
+
+/** At the heart's door: go in for the keeper and the hoard, or turn for home with what the party carries. */
+function decideHeart(sim: Sim) {
+  const h = sim.heart!;
+  const party = liveHeroes(sim);
+  const leader = crossroadsLeader(sim);
+  const name = leader?.name ?? 'The party';
+  const cap = leader?.id === sim.captainId ? ' (Captain)' : '';
+  const door = `The door of ${h.place}: ${h.doorText}.`;
+  const wp = sim.waypoints.heart;
+  if (wp) {
+    h.decided = wp;
+    log(sim, `${door} The Guildmaster had marked it on the map: ${wp === 'take' ? 'go in' : 'no further'}.`);
+  } else {
+    const weighed = weighHeart(sim);
+    const torn = Math.abs(weighed.score) <= 0.5;
+    h.decided = (torn ? sim.rng.chance(0.5) : weighed.score > 0) ? 'take' : 'skip';
+    const nature = leader?.id === sim.captainId ? ` (Captain, ${NATURE[leader.personality ?? 'steady']})` : '';
+    const how = h.decided === 'take'
+      ? torn ? `${name}${cap} could not choose, tossed a coin, and in they went.`
+        : weighed.why === 'captain' ? `${name}${nature} led them in.`
+          : weighed.why === 'orders' ? `${name}${cap} had the Guildmaster's orders, and in they went.`
+            : weighed.why === 'party' ? `${name}${cap} let the others have their way, and in they went.`
+              : `The party was in good shape, and ${name}${cap} led them in.`
+      : torn ? `${name}${cap} could not choose, tossed a coin, and turned the party for home.`
+        : weighed.why === 'captain' ? `${name}${nature} would not risk it, and turned the party for home.`
+          : weighed.why === 'orders' ? `${name}${cap} had the Guildmaster's orders: no further. They turned for home.`
+            : weighed.why === 'party' ? `${name}${cap} listened to the others and turned the party for home.`
+              : `${name}${cap} looked at the state of the party and turned them for home.`;
+    log(sim, `${door} ${how}`);
+    if (leader) sim.events.push({ t: 'shout', id: leader.id, text: h.decided === 'take' ? 'In we go!' : 'Not today. Home.' });
+    // Those who badly wanted the other thing say so.
+    const sign = h.decided === 'take' ? 1 : -1;
+    const sore = party.find((u) => u !== leader && Math.abs(PRESS[u.personality ?? 'steady']) >= 2 && Math.sign(PRESS[u.personality ?? 'steady']) !== sign);
+    if (sore) {
+      sim.morale = Math.max(0, sim.morale - 6);
+      log(sim, h.decided === 'take' ? `${sore.name} went in last, and whitest.` : `${sore.name} had wanted that fight, and said so most of the way home.`);
+      sim.events.push({ t: 'shout', id: sore.id, text: h.decided === 'take' ? 'Must we?' : 'We could have had them!' });
+    }
+    if (sim.fiveTribe === 'dawnwings') sim.morale = Math.max(80, sim.morale);
+  }
+  if (h.decided === 'take') {
+    for (const id of h.groups) sim.groups[id].held = false;
+  } else {
+    sim.phase = 'home';
+  }
+}
+
+/** The keeper and the guards are down: the heart is the guild's, for today. */
+function takeHeart(sim: Sim) {
+  const h = sim.heart!;
+  h.taken = true;
+  sim.morale = Math.min(100, sim.morale + 10);
+  log(sim, `${heartTitle({ place: h.keeper })} fell. ${h.takenText}`);
+  const party = liveHeroes(sim);
+  if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'The heart is ours!' });
+}
+
+/** The heart's hoard: gold, raw goods for the smiths, and now and then a pack piece. Nobody opens it with the keeper still standing. */
+function openHeart(sim: Sim, c: Chest) {
+  const h = sim.heart;
+  if (!h?.taken) return;
+  c.taken = true;
+  c.gold = Math.round(c.gold * boon(sim, 'fortune') * sim.chestGold);
+  sim.gold += c.gold;
+  sim.events.push({ t: 'chest', x: c.x, y: c.y, gold: c.gold });
+  const tier = sim.region.tier;
+  // What the land yields, by the cartload: the stuff gear is made of in town.
+  const [m1, m2] = BIOME_MATERIALS[sim.region.biome];
+  gain(sim, m1, 2 + tier);
+  gain(sim, m2, 1 + Math.floor(tier / 2));
+  const piece = sim.rng.chance(HEART_PIECE) ? addPieces(sim, tier >= 5 ? 'champion' : tier >= 3 ? 'veteran' : 'recruit', 1, c) : null;
+  log(sim, `The hoard of ${h.place}: ${c.gold} gold, a load of raw goods for the smiths${piece ? ` and ${pieceName(piece)}` : ''}.`);
+}
+
+/** The party reaches the place halfway along the way it took: the shrine, the stranger, the tower, the track's end. */
+function arriveAtWay(sim: Sim, f: Fork, way: Way) {
+  way.arrived = true;
+  f.arrived = true;
+  const party = liveHeroes(sim);
+  const secret = SECRET_BY_KIND[way.kind as SecretKind];
   if (secret) {
     const tier = sim.region.tier;
     log(sim, secret.arrive);
     const gold = Math.round(secret.gold * tier * sim.rng.range(0.85, 1.15));
     sim.gold += gold;
-    sim.events.push({ t: 'loot', x: f.poi.x, y: f.poi.y, gold });
+    sim.events.push({ t: 'loot', x: way.poi.x, y: way.poi.y, gold });
     for (const [m, n] of secret.materials) gain(sim, m, n);
     if (secret.heal) {
       for (const h of party) {
@@ -2209,17 +2648,17 @@ function arriveAtFork(sim: Sim, f: Fork) {
     if (sim.rng.chance(secret.item * SECRET_ITEM)) {
       const it = sim.rng.pick(LOOT_ITEMS.filter((i) => i.tier === Math.max(1, Math.min(3, Math.round(tier * 0.7) + 1))));
       sim.items.push(it.id);
-      log(sim, `Among the find: ${/^[AEIOU]/.test(it.name) ? 'an' : 'a'} ${it.name}, ${gold} gold and ${pieceName(rollPiece(sim, SECRET_PIECE_ROLL, f.poi)!)}.`);
+      log(sim, `Among the find: ${/^[AEIOU]/.test(it.name) ? 'an' : 'a'} ${it.name}, ${gold} gold and ${pieceName(rollPiece(sim, SECRET_PIECE_ROLL, way.poi)!)}.`);
     } else {
-      log(sim, `The find was worth ${gold} gold and ${pieceName(rollPiece(sim, SECRET_PIECE_ROLL, f.poi)!)}.`);
+      log(sim, `The find was worth ${gold} gold and ${pieceName(rollPiece(sim, SECRET_PIECE_ROLL, way.poi)!)}.`);
     }
     if (secret.guards) {
-      const g = spawnLateGroup(sim, f.poi.x + 60, f.poi.y + 30, [{ id: 'skeleton', weight: 3 }, { id: 'wraith', weight: 1 }], 2 + Math.floor(tier / 2));
+      const g = spawnLateGroup(sim, way.poi.x + 60, way.poi.y + 30, [{ id: 'skeleton', weight: 3 }, { id: 'wraith', weight: 1 }], 2 + Math.floor(tier / 2));
       activateGroup(sim, g);
     }
     return;
   }
-  if (f.kind === 'shrine') {
+  if (way.kind === 'shrine') {
     for (const h of party) {
       const amt = Math.min(h.maxHp - h.hp, h.maxHp * 0.4);
       h.hp += amt;
@@ -2229,20 +2668,20 @@ function arriveAtFork(sim: Sim, f: Fork) {
     sim.morale = Math.min(100, sim.morale + 10);
     log(sim, 'The party knelt at the old shrine. Wounds closed and spirits rose.');
     if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'Blessed! (+10% damage)' });
-  } else if (f.kind === 'stranger') {
+  } else if (way.kind === 'stranger') {
     const roll = sim.rng.next();
     const tier = sim.region.tier;
     if (roll < 0.2) {
       log(sim, 'It was a trap! Bandits burst from the bushes.');
       if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'A trap!' });
       const pool = [{ id: 'bandit', weight: 3 }, { id: 'bandit_xbow', weight: 1 }];
-      const g = spawnLateGroup(sim, f.poi.x + 60, f.poi.y + 40, pool, 2 + Math.floor(tier / 2));
+      const g = spawnLateGroup(sim, way.poi.x + 60, way.poi.y + 40, pool, 2 + Math.floor(tier / 2));
       activateGroup(sim, g);
     } else {
       const gold = Math.round(sim.rng.range(15, 25) * tier);
       sim.gold += gold;
       sim.xp += 10 * tier;
-      sim.events.push({ t: 'loot', x: f.poi.x, y: f.poi.y - 40, gold });
+      sim.events.push({ t: 'loot', x: way.poi.x, y: way.poi.y - 40, gold });
       if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'Glad to help!' });
       if (party.some((u) => u.personality === 'protective')) sim.morale = Math.min(100, sim.morale + 5);
       const who = sim.rng.pick(['a lost shepherd', 'a wounded knight', 'a pedlar stuck in the mud', 'a hermit with a sprained ankle']);
@@ -2253,8 +2692,32 @@ function arriveAtFork(sim: Sim, f: Fork) {
         log(sim, `They also pressed ${/^[AEIOU]/.test(it.name) ? 'an' : 'a'} ${it.name} into the Captain's hands.`);
       }
     }
-  } else if (f.kind === 'ruins') {
+  } else if (way.kind === 'ruins') {
     log(sim, 'The ruined tower: old stones, older treasure, and something living in it.');
+  } else if (way.kind === 'lost') {
+    // The overgrown track: nobody knew what was at the end of it until now.
+    const tier = sim.region.tier;
+    if (sim.rng.chance(LOST_TREASURE)) {
+      const gold = Math.round(sim.rng.range(32, 48) * tier * sim.chestGold);
+      sim.gold += gold;
+      sim.events.push({ t: 'loot', x: way.poi.x, y: way.poi.y - 30, gold });
+      sim.morale = Math.min(100, sim.morale + 5);
+      const piece = pieceName(rollPiece(sim, SECRET_PIECE_ROLL, way.poi)!);
+      let item = '';
+      if (sim.rng.chance(ORNATE_ITEM)) {
+        const it = sim.rng.pick(LOOT_ITEMS.filter((i) => i.tier === Math.max(1, Math.min(3, Math.round(tier * 0.7) + 1))));
+        sim.items.push(it.id);
+        item = `, ${/^[AEIOU]/.test(it.name) ? 'an' : 'a'} ${it.name}`;
+      }
+      log(sim, `Under the brambles where the track gave out: a strongbox somebody never came back for. ${gold} gold${item} and ${piece}.`);
+      if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'The stories were true!' });
+    } else {
+      const gold = Math.round(sim.rng.range(3, 6) * tier);
+      sim.gold += gold;
+      sim.events.push({ t: 'loot', x: way.poi.x, y: way.poi.y - 30, gold });
+      log(sim, `The overgrown track gave out at a cellar somebody had emptied long ago. ${gold} gold in dropped coins, and that was all.`);
+      if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'All that for nothing.' });
+    }
   }
 }
 
@@ -2288,7 +2751,9 @@ function finish(sim: Sim) {
   if (sim.outcome === 'retreated' && liveHeroes(sim).length === 0) sim.gold = Math.round(sim.gold * 0.5);
   sim.xp = Math.round(sim.xp * (sim.cap?.xp ?? 1) * (sim.xpBonus ?? 1) * (sim.mods.xp ?? 1));
   // Small chance of a sealed chest that opens like a pack.
-  const chestChance = (sim.orders.focus === 'treasure' ? 0.18 : 0.08) + 0.02 * sim.region.tier;
+  // (Where the trail has a heart, the sealed chest is part of its hoard: only a party that took the heart
+  // can bring one home.)
+  const chestChance = ((sim.orders.focus === 'treasure' ? 0.18 : 0.08) + 0.02 * sim.region.tier) * (sim.heart && !sim.heart.taken ? 0 : 1);
   // (A won siege's vault already holds one.)
   // (Not on the tutorial's first trip, which comes before packs. Near town it holds a Novice Pack, like every
   // other find in the first ring: a new guild gets to know its five heroes before it meets twenty.)
@@ -2362,6 +2827,10 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
   if (sim.phase === 'out') {
     for (const g of sim.groups) {
       if (g.active || g.cleared || g.held) continue;
+      // Whatever guards a chest the Captain left alone, or lives along a way the party didn't take, never
+      // hears them: only a side path or a way the party has chosen brings its fight.
+      // (A chest's guards used to come out even when the Captain had decided to leave the chest.)
+      if (g.forkId !== undefined && sim.forks[g.forkId]?.decided !== 'take') continue;
       // Moving unseen (Thornkin in a forest), only groups right by the trail notice the party.
       if (sim.stealth ? dist(sim.leader, g) < AGGRO * 0.4 : allies.some((h) => dist(h, g) < AGGRO)) {
         activateGroup(sim, g.id);
@@ -2444,20 +2913,48 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
     if (regrouped && sim.tick >= sim.pauseUntil) sim.leaderDist += (sim.phase === 'home' ? -1 : 1) * speed * hazardSpeed(sim, party) * (ropeHere(sim) ? ROPE_SPEED : 1) * DT;
     // Crossroads.
     for (const f of sim.forks) {
-      if (sim.phase === 'out' && prev < f.at && sim.leaderDist >= f.at) {
-        if (!f.decided) decideFork(sim, f);
-        if (f.decided === 'skip') sim.leaderDist = f.spurEnd + (sim.leaderDist - f.at);
+      const reached = sim.phase === 'out' && prev < f.at && sim.leaderDist >= f.at;
+      if (reached && !f.decided) decideFork(sim, f);
+      if (f.ways) {
+        // A crossroads. On the path its bolder way comes first and its safer way last (see createSim), so
+        // the party steps over whichever stretch it isn't walking.
+        const [safe, bold] = f.ways;
+        const way = chosenWay(f);
+        if (!way) continue;
+        if (reached && way === safe) sim.leaderDist = safe.from + (sim.leaderDist - f.at);
+        if (sim.phase === 'out') {
+          if (!way.arrived && sim.leaderDist >= way.poiDist && sim.leaderDist <= way.to) arriveAtWay(sim, f, way);
+          if (way === bold && prev < bold.to && sim.leaderDist >= bold.to) sim.leaderDist = f.spurEnd + (sim.leaderDist - bold.to);
+        } else if (sim.phase === 'home') {
+          // Home by the way they came.
+          if (way === bold && prev >= f.spurEnd && sim.leaderDist < f.spurEnd) sim.leaderDist = bold.to - (f.spurEnd - sim.leaderDist);
+          if (way === safe && prev >= safe.from && sim.leaderDist < safe.from) sim.leaderDist = f.at - (safe.from - sim.leaderDist);
+        }
+        continue;
       }
-      if (sim.phase === 'out' && f.decided === 'take' && !f.arrived && sim.leaderDist >= f.poiDist) arriveAtFork(sim, f);
+      // A chest's side path: out to the chest and back, or straight past it.
+      if (reached && f.decided === 'skip') sim.leaderDist = f.spurEnd + (sim.leaderDist - f.at);
+      if (sim.phase === 'out' && f.decided === 'take' && !f.arrived && sim.leaderDist >= f.poiDist) {
+        f.arrived = true;
+        arriveHoard(sim, f);
+      }
       // On the way home, don't walk side paths again.
       if (sim.phase === 'home' && prev >= f.spurEnd && sim.leaderDist < f.spurEnd) sim.leaderDist = f.at - (f.spurEnd - sim.leaderDist);
     }
+    // Three acts: the deep begins partway along, and at the heart's door the Captain decides whether to go in.
+    if (sim.phase === 'out' && sim.deep && !sim.deep.entered && sim.leaderDist >= sim.deep.at) enterDeep(sim);
+    if (sim.phase === 'out' && sim.heart && !sim.heart.decided && sim.leaderDist >= sim.heart.at) decideHeart(sim);
+    // (A party that went into the heart stays later than the fading light: it came for the keeper.)
+    const pressed = !!sim.heart && sim.heart.decided === 'take' && !sim.heart.taken;
     // (A siege's trail ends at the fortress gate: the siege takes over there.)
     // (On the tutorial trip the party doesn't turn for home while it stands waiting at its campfire.)
-    if (sim.phase === 'out' && !(sim.safe && sim.tick < sim.pauseUntil) && ((!sim.siege && sim.leaderDist >= total) || sim.tick >= sim.maxTicks * (sim.siege ? 0.8 : sim.delve?.inside ? 0.85 : sim.goal?.kind === 'map' && !sim.goal.done ? 0.72 : 0.62) + (sim.camp?.until !== undefined ? CAMP_SEC * TPS : 0) + (sim.waited ?? 0))) {
+    if (sim.phase === 'out' && !(sim.safe && sim.tick < sim.pauseUntil) && ((!sim.siege && sim.leaderDist >= total) || sim.tick >= sim.maxTicks * (sim.siege ? 0.8 : sim.delve?.inside ? 0.85 : pressed ? HEART_CLOCK : sim.goal?.kind === 'map' && !sim.goal.done ? 0.72 : sim.heart ? HEART_LIGHT : 0.62) + (sim.camp?.until !== undefined ? CAMP_SEC * TPS : 0) + (sim.waited ?? 0))) {
       if (sim.siege && sim.siege.stage !== 'won') sim.outcome = 'retreated';
       sim.phase = 'home';
-      log(sim, sim.leaderDist >= total ? 'The trail ran out. Time to head home.' : 'The light is fading. The party turned for home.');
+      log(sim, sim.leaderDist >= total ? (sim.heart?.taken ? `With ${sim.heart.place} taken, the party turned for home.` : 'The trail ran out. Time to head home.')
+        : pressed ? `The light was going and ${sim.heart!.place} still stood. The party pulled back and turned for home.`
+          : sim.heart ? `The light is fading, with ${sim.heart.place} still out of sight. The party turned for home.`
+            : 'The light is fading. The party turned for home.');
     }
     sim.leaderDist = Math.max(0, Math.min(total, sim.leaderDist));
     // Nobody walks past a discovery before someone has had a look at it.
@@ -2498,7 +2995,7 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
     if (sim.event.kind && !sim.event.happened && sim.phase === 'out' && sim.leaderDist >= sim.event.at) roadEvent(sim);
     // Chests next to the path (a greedy hero spots them from further off).
     const reach = party.some((u) => u.personality === 'greedy') ? 240 : 170;
-    for (const c of sim.chests) if (!c.taken && !c.hoard && dist(sim.leader, c) < reach) takeChest(sim, c, c.lead, c.itemBonus);
+    for (const c of sim.chests) if (!c.taken && !c.hoard && dist(sim.leader, c) < reach && !(c.forkId !== undefined && offRoute(sim, c.forkId))) takeChest(sim, c, c.lead, c.itemBonus);
     // Discoveries nobody chose by the time the party walks past: the Captain decides.
     // Landmarks passed, and hazards reached.
     if (sim.phase === 'out') for (const lm of sim.landmarks) if (!lm.passed && sim.leaderDist >= lm.at) passLandmark(sim, lm);
@@ -2545,6 +3042,7 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
     if (g.active && !sim.units.some((u) => u.group === g.id && u.alive)) {
       g.active = false;
       g.cleared = true;
+      if (g.heart && sim.heart && !sim.heart.taken && sim.heart.groups.every((id) => sim.groups[id].cleared)) takeHeart(sim);
       const [m1, m2] = BIOME_MATERIALS[sim.region.biome];
       if (sim.fiveTribe === 'ashborn') for (const h of party) h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.1);
       // Big appetite: Old Bogga's toad eats well after a fight.
@@ -2684,8 +3182,10 @@ export function buildReport(sim: Sim): ExpeditionReport {
     items,
     kills: { ...sim.kills },
     // Groups the party was meant to meet: the main trail, plus side paths it took.
-    groupsCleared: sim.groups.filter((g) => g.cleared).length,
+    // (Counted over the same groups, so a fight off the party's route can't stand in for one left on it.)
+    groupsCleared: sim.groups.filter((g) => g.cleared && (g.forkId === undefined || sim.forks[g.forkId].decided === 'take')).length,
     groupsTotal: sim.groups.filter((g) => g.forkId === undefined || sim.forks[g.forkId].decided === 'take').length,
+    heart: sim.heart ? { place: sim.heart.place, keeper: sim.heart.keeper, state: heartState(sim.heart) } : undefined,
     siege: sim.siege ? siegeReport(sim) : undefined,
     site: sim.site ? { id: 0, kind: sim.site.kind, name: sim.site.name, cleared: siteCleared(sim) } : undefined,
     area: sim.area.kind === 'calm' ? undefined : { kind: sim.area.kind, cleared: sim.area.cleared },
@@ -2965,7 +3465,7 @@ function someItem(sim: Sim, bump = 0): string {
 /** The nearest monster group still waiting ahead on the trail. */
 function nextGroup(sim: Sim): EnemyGroup | undefined {
   return sim.groups
-    .filter((g) => !g.active && !g.cleared && g.forkId === undefined && !g.horde && g.enc === undefined && g.x > sim.leader.x - 40)
+    .filter((g) => !g.active && !g.cleared && g.forkId === undefined && !g.horde && g.enc === undefined && !g.heart && g.x > sim.leader.x - 40)
     .sort((a, b) => dist(sim.leader, a) - dist(sim.leader, b))[0];
 }
 
@@ -3003,6 +3503,17 @@ export const DECIDE_SEC = 6;
 /** On the tutorial's first trip the party waits much longer: its one discovery is the lesson. */
 export const TUTORIAL_DECIDE_SEC = 45;
 const LOOK_OFFSET = 26;
+
+/**
+ * Ticks the tutorial trip has stood so far at a discovery that still waits for a word. They are added to
+ * its day when the discovery is settled (applyDiscovery), so a clock that counts them in already holds
+ * still during the wait and doesn't jump afterwards.
+ */
+export function standingTicks(sim: Sim): number {
+  if (!sim.safe) return 0;
+  const f = sim.finds.find((x) => x.disc && x.disc !== 'nightcamp' && x.reachedAt !== undefined && !x.taken);
+  return f ? Math.max(0, sim.tick - f.reachedAt!) : 0;
+}
 
 /**
  * A discovery coming up: one hero (a curious one, else a Rogue or Ranger, else the Captain) runs over to it,

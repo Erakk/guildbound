@@ -2,6 +2,8 @@
 // effects. They are not balanced on purpose: some heroes are born leaders, some are fine as long
 // as somebody else gives the orders, and a few are terrible at it (and great at everything else).
 
+import type { Personality } from '../types';
+
 export interface CaptainMods {
   /** Multipliers. */
   gold?: number; xp?: number; mats?: number; road?: number; atk?: number; def?: number; heal?: number;
@@ -82,3 +84,19 @@ export function captainText(heroId: string): string {
   const text = c.good && c.bad ? `${c.good}, but ${low(c.bad)}` : c.good ?? c.bad ?? 'no surprises either way';
   return `${c.name}: ${text}`;
 }
+
+/**
+ * What each kind of Captain does where the trail parts in two (see the crossroads in sim/expedition): in a few
+ * words, for the Party screen and the road-ahead panel. The orders, the others' mood and how hurt the party is
+ * still count, so this is a leaning, not a promise.
+ */
+export const CROSSROADS_TEXT: Record<Personality, string> = {
+  reckless: 'looks for a fight',
+  cowardly: 'takes the safest way',
+  shy: 'keeps away from trouble',
+  protective: 'goes where someone needs help',
+  gloryhound: 'takes the hardest fight',
+  greedy: 'goes where the treasure is',
+  curious: 'takes the way nobody knows',
+  steady: 'follows your orders',
+};

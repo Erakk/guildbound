@@ -236,7 +236,7 @@ export type PlayerInput =
   | { tick: number; kind: 'marker'; id: number }
   /** Pull the lever by a dungeon's locked door. */
   | { tick: number; kind: 'lever' }
-  /** A waypoint on the road ahead: take or skip a side path, a chest, a brawl or a toll (null: the Captain decides). */
+  /** A waypoint on the road ahead: which way at a crossroads ('take' the bolder, 'skip' for the safer), a chest, a brawl or a toll (null: the Captain decides). */
   | { tick: number; kind: 'route'; key: string; choice: 'take' | 'skip' | null };
 
 /** A party of five: who stands where, and who leads. */
@@ -310,6 +310,11 @@ export interface ExpeditionReport {
   cards?: string[];
   /** The trip's goal, and whether the party managed it. */
   goal?: { kind: GoalKind; done: boolean };
+  /**
+   * The area's heart, where the trail ended: taken (the keeper beaten), turned back from at its door,
+   * gone into and not taken, or never reached.
+   */
+  heart?: { place: string; keeper: string; state: 'taken' | 'turned' | 'lost' | 'unreached' };
   /** The area story's chapter played on this trip, and whether it was finished. */
   story?: { chapter: number; done: boolean };
   /** Discoveries met on the trip (for the field journal). */
@@ -505,6 +510,8 @@ export interface GameState {
   legend?: Partial<Record<Tribe, number>>;
   /** Expedition deck cards the guild has been dealt, by region (core/deck). */
   cardsSeen?: Record<string, string[]>;
+  /** How many times the guild has taken each area's heart (data/hearts), by region. */
+  heartsTaken?: Record<string, number>;
   /** Living areas (core/life): trips home by region, and settlements burned back by trouble. */
   tripsHome?: Record<string, number>;
   lifeScars?: Record<string, number>;

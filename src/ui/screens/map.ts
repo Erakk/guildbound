@@ -3,6 +3,7 @@ import { HERO_BY_ID, TRIBE_NAMES } from '../../core/data/heroes';
 import { AREA_TEXT, areaState, SPREAD_MS } from '../../core/areas';
 import { season, SEASON_TEXT, TIME_TEXT, timeOfDay, untilChange } from '../../core/time';
 import { SECRET_PATHS } from '../../core/data/secrets';
+import { heartOf, heartTitle } from '../../core/data/hearts';
 import { ABILITY_BADGE, ABILITY_TRIBE, ENEMY_BY_ID, recommendedPower, REGION_BY_ID, REGIONS } from '../../core/data/world';
 import type { GameState } from '../../core/types';
 
@@ -12,7 +13,7 @@ import { DEEP_RING } from '../../core/data/frontier';
 import { isScout, scoutBlock, scoutChance, scoutSeconds } from '../../core/scouting';
 import { areaBriefing, ROLE_INFO } from '../../core/briefing';
 import { abilityNeed } from '../../core/mods';
-import { beaconAreas, beaconAt, beaconLit } from '../../core/beacons';
+import { beaconAreas, beaconAt, beaconLit, beaconWay } from '../../core/beacons';
 import { canReach, holdNeed, holdOf, reachBlock, secured } from '../../core/hold';
 import { areaStory, storyChapter } from '../../core/storyline';
 import { LIFE_NAME, LIFE_PERK, lifeBase, lifeLevel, tripsHome } from '../../core/life';
@@ -473,13 +474,21 @@ export function mapScreen(app: App): Screen {
     const sites: Site[] = s.sites.filter((x) => x.regionId === selected.id);
     if (target !== null && !sites.some((x) => x.id === target)) target = null;
     /** One of the six beacons stands here. */
+    // Where the trail goes: the area's heart, and how the guild has fared there.
+    const heartLine = () => {
+      const hd = heartOf(selected);
+      if (!hd) return null;
+      const taken = s.heartsTaken?.[selected.id] ?? 0;
+      return h('p', h('b', 'At its heart: '), `${heartTitle(hd)}, kept by ${hd.keeper}. `,
+        h('span.muted', `The trail ends there, with the best of the loot. At its door the Captain decides whether to go in. ${taken ? `Taken ${taken === 1 ? 'once' : `${taken} times`}.` : 'Never taken yet.'}`));
+    };
     const beaconLine = () => {
       const b = beaconAt(selected.id);
       if (!b) return null;
       const lit = beaconLit(s, b.id);
       return h('p', { style: { color: lit ? '#f1d27a' : '#e0b04a' } }, h('b', `${b.name}${lit ? ' burns here. ' : ' stands here, unlit. '}`),
-        lit ? `Scouts map any land to ${b.side} that touches land already on the map.`
-          : `${b.lore} Beat every monster group here in one trip to light it: scouts will then map that whole side of the Marches (${b.side}) without waiting for the guild's hold.`);
+        lit ? `Scouts map any land to ${beaconWay(b)} that touches land already on the map.`
+          : `${b.lore} Beat every monster group here in one trip to light it: scouts will then map that whole side of the Marches (${beaconWay(b)}) without waiting for the guild's hold.`);
     };
     /** What the area is mostly made of, and who in this party has the edge on it. */
     const briefingBlock = () => {
@@ -506,7 +515,8 @@ export function mapScreen(app: App): Screen {
       h('div.col', { style: { flex: '1 1 520px', minWidth: '0', gap: '10px' } },
         h('div.row', { style: { alignItems: 'baseline' } }, h('h1.grow', 'The Frontier Marches'), h('span.muted', `${s.explored.length} of ${REGIONS.length} areas explored`)),
         mapSvg(),
-        h('p.dim', { style: { fontSize: '13px' } }, 'You see the areas you have explored and the ones next to them. Scouts map new land; parties only go where scouts have been. Gold badges: sites found. Blue eye: a scout on the way. Rings further out take longer and are more dangerous.')),
+        h('p.dim', { style: { fontSize: '13px' } }, 'You see the areas you have explored and the ones next to them. Scouts map new land; parties only go where scouts have been. Gold badges: sites found. Blue eye: a scout on the way. Rings further out take longer and are more dangerous.'
+          + (Object.values(beaconAreas()).some((id) => s.explored.includes(id)) ? ' A flame: one of the six beacons (gold once it is lit).' : ''))),
       h('div.col', { style: { flex: '0 1 400px', gap: '14px' } },
         h('div.panel.col', { style: { gap: '8px' } },
           h('div.section-title', { style: { margin: '0' } }, `RING ${selected.ring} · ${known ? 'DANGER TIER ' + selected.tier : 'UNSCOUTED'}`),
@@ -514,6 +524,7 @@ export function mapScreen(app: App): Screen {
           h('p.muted', known ? selected.description : 'Nobody from the guild has been here yet. Send a scout to map it.'),
           known ? h('p', h('b', 'Seen here: '), families.join(', ')) : null,
           known ? briefingBlock() : null,
+          known ? heartLine() : null,
           h('p', h('b', 'Trip length: '), `about ${tripLength(selected, travelSec(s, selected))}`, selected.travelSec
             ? h('span.dim', ` (${Math.round(travelSec(s, selected) / 60)} min on the road each way${buildingLevel(s, 'stables') ? `, ${Math.round(STABLES_CUT[buildingLevel(s, 'stables')] * 100)}% shorter thanks to the Stables` : ''})`) : null),
           req ? h('p', { style: { color: '#9ec3f0' } }, abilityNeed(s, req.tribe) > 1 ? `Needs ${abilityNeed(s, req.tribe)} or more ${req.name} in the party to ${req.verb}.` : `Needs one of the ${req.name} in the party to ${req.verb} (your charter's doing).`) : null,
@@ -590,8 +601,8 @@ const SITE_LABEL: Record<SiteKind, string> = { camp: 'camp', lair: 'lair', dunge
 
 /** What each large battle is like, for the map panel. */
 const SIEGE_TEXT: Record<SiegeKind, string[]> = {
-  goblin_fortress: ['About a hundred goblins. Camps on side paths (each one cleared means fewer waves later), breaking the gate under arrow fire, holding the gateway against the horde, then Warlord Gnashgut in the keep.', 'Click the powder kegs by the walls.'],
-  bandit_hold: ['Bandits and their war beasts behind a stockade. Camps on side paths, the gate under crossbow fire, waves at the gateway, then the Bandit King.', 'Prisoners wait in cages in the courtyard: break a cage (or click the prison key) and they fight on your side.'],
+  goblin_fortress: ['About a hundred goblins. At each crossroads one way runs through a camp (each one cleared means fewer waves later), then breaking the gate under arrow fire, holding the gateway against the horde, then Warlord Gnashgut in the keep.', 'Click the powder kegs by the walls.'],
+  bandit_hold: ['Bandits and their war beasts behind a stockade. Camps along one way at each crossroads, the gate under crossbow fire, waves at the gateway, then the Bandit King.', 'Prisoners wait in cages in the courtyard: break a cage (or click the prison key) and they fight on your side.'],
   cinder_legion: ['A burning plain. Ranks of imps, magma hounds and fire elementals march while fire fissures open and spread; then the Cinder Lord.', 'Standing in fire burns (Ashborn walk through it, and fire creatures heal in it). Frost Nova and the water cisterns put fires out.'],
   dragonmaw: ['The Siege of Dragonmaw, the hardest battle in the Marches. Cultist camps on the way up; three blood altars that keep summoning until they are broken; waves of drakes and wyrmlings while the Elder Wyrm breathes fire from the sky; then Kalvorax herself.', 'Her breath is marked on the ground just before it lands (Ashborn take half). Click the ballistas to shoot her: every bolt that hits leaves her weaker when she lands. Bring both parties.'],
   barrow_uprising: ['An open barrow field. Four tombs keep raising the dead until the party breaks their seals; then the Barrow King rises from the great mound.', 'Click the flasks of holy water: they scorch the dead and crack the seals.'],

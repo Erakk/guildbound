@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { neighbours } from '../src/core/areas';
-import { beaconAreas, beaconAt, beaconLit, BEACONS, beaconSide, inBeaconLight, lightBeacon } from '../src/core/beacons';
+import { beaconAngle, beaconAreas, beaconAt, BEACON_BY_ID, beaconLit, BEACONS, beaconSide, beaconWay, inBeaconLight, lightBeacon } from '../src/core/beacons';
 import { canReach } from '../src/core/hold';
 import { enterTrial, fightTrial, medalOf, TRIAL_RULES, trialBests, trialBlock, trialDone, trialOf, trialOpen, trialScore, WEEK_MS, weekOf } from '../src/core/trial';
 import { BUILDINGS } from '../src/core/data/buildings';
@@ -15,7 +15,7 @@ import { abilityNeed, canSpecialise, chooseSpec, hasSpec, specOf, tripMods, type
 import { scoutSeconds } from '../src/core/scouting';
 import { areaBriefing, CLASS_EDGE } from '../src/core/briefing';
 import { REGION_BY_ID, REGIONS, setWorld, worldFlipped, worldSeed } from '../src/core/data/world';
-import { buildReport, createSim, damage, DECIDE_SEC, runUntil, step, TPS, TUTORIAL_DECIDE_SEC, unitAct, type Sim, type Unit } from '../src/core/sim/expedition';
+import { buildReport, createSim, damage, DECIDE_SEC, runUntil, standingTicks, step, TPS, TUTORIAL_DECIDE_SEC, unitAct, type Sim, type Unit } from '../src/core/sim/expedition';
 import { activeSlot, addAnnal, addHero, annalOf, annals, guildName, load, migrate, newGame, pendingLegacy, save, setActiveSlot, setPendingLegacy, slotInfo, takeLegacy, wipeSave } from '../src/core/state';
 import { timeOfDay } from '../src/core/time';
 import * as town from '../src/core/town';
@@ -55,6 +55,26 @@ describe('the first ten minutes', () => {
     const later = createSim({ regionId: 'greenhollow', party: starters(), orders, seed: 7 });
     const f2 = toDiscovery(later)!;
     expect(f2.decideBy! - f2.reachedAt!).toBe(DECIDE_SEC * TPS);
+  });
+
+  it('the clock holds still while the tutorial trip waits at its campfire', () => {
+    const sim = createSim({ regionId: 'greenhollow', party: starters(), orders, seed: 7, safe: true });
+    const fire = toDiscovery(sim)!;
+    // What the Watch screen shows as time left: the day, with the wait so far counted in.
+    const left = () => sim.maxTicks + standingTicks(sim) - sim.tick;
+    const atFire = left();
+    for (let i = 0; i < 20 * TPS; i++) step(sim);
+    expect(fire.taken).toBe(false);
+    expect(left()).toBe(atFire);
+    // Once the Captain has decided, the wait is part of the day: the clock runs on from where it stood.
+    while (!fire.taken) step(sim);
+    expect(standingTicks(sim)).toBe(0);
+    expect(atFire - left()).toBeLessThanOrEqual(1);
+    expect(atFire - left()).toBeGreaterThanOrEqual(0);
+    // An ordinary trip's few seconds come off its day, as they always did.
+    const later = createSim({ regionId: 'greenhollow', party: starters(), orders, seed: 7 });
+    toDiscovery(later);
+    expect(standingTicks(later)).toBe(0);
   });
 
   it('a sealed chest near town holds a Novice Pack, and the tutorial trip has none', () => {
@@ -571,6 +591,33 @@ describe('the six beacons', () => {
         expect(beaconSide(r).id).toBe(id);
         expect(beaconAt(area)?.id).toBe(id);
       }
+    }
+  });
+
+  it('goes with its land where north and south have changed places', () => {
+    const frost = BEACON_BY_ID.frostlamp;
+    // What the north-west of the classic map is made of: snow and old forest (data/frontier).
+    const cold = ['snow', 'mountain', 'forest', 'haunted'];
+    // The classic map: the Frost Lantern stands in the cold north-west.
+    setWorld(0);
+    expect(beaconWay(frost)).toBe('the north-west');
+    expect(REGION_BY_ID[beaconAreas().frostlamp].r).toBeLessThan(0);
+    expect(cold).toContain(REGION_BY_ID[beaconAreas().frostlamp].biome);
+    // A flipped world: the snow and the old forest are in the south-west now, and so is the lantern
+    // (not in the marsh and coast that lie to the north-west there).
+    const flipped = [5, 7, 4243].filter(worldFlipped);
+    expect(flipped.length).toBeGreaterThan(0);
+    for (const seed of flipped) {
+      setWorld(seed);
+      expect(beaconAngle(frost)).toBe(120);
+      expect(beaconWay(frost)).toBe('the south-west');
+      const at = REGION_BY_ID[beaconAreas().frostlamp];
+      expect(at.r).toBeGreaterThan(0);
+      expect(cold).toContain(at.biome);
+      // East and west stay where they are.
+      expect(beaconWay(BEACON_BY_ID.ember)).toBe('the east');
+      expect(beaconWay(BEACON_BY_ID.tidelight)).toBe('the west');
+      expect(beaconWay(BEACON_BY_ID.mirelamp)).toBe('the north-west');
     }
   });
 

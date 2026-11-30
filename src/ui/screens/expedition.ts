@@ -1,7 +1,7 @@
 import { spellIcon } from '../../art/spells';
 import { SPELL_BY_ID } from '../../core/data/spells';
 import { REGION_BY_ID } from '../../core/data/world';
-import { MANA_MAX, TPS } from '../../core/sim/expedition';
+import { MANA_MAX, standingTicks, TPS } from '../../core/sim/expedition';
 import { siegeStatus } from '../../core/sim/siege';
 import { AREA_TEXT } from '../../core/areas';
 import { SEASON_TEXT, TIME_TEXT } from '../../core/time';
@@ -11,6 +11,8 @@ import { DISCOVERY_BY_ID, LEANS } from '../../core/data/discoveries';
 import type { App, Screen } from '../app';
 import { fmtTime, h, TOUCH } from '../dom';
 import { roadAhead } from '../../core/sim/encounters';
+import { CROSSROADS_TEXT } from '../../core/data/captains';
+import { heartTitle } from '../../core/data/hearts';
 import { unlocked } from '../../core/unlocks';
 
 export function expeditionScreen(app: App): Screen {
@@ -61,7 +63,7 @@ export function expeditionScreen(app: App): Screen {
     const sim = game.sim;
     if (!sim) return;
     const nodes = roadAhead(sim, 5);
-    const sig = nodes.map((n) => `${n.key}:${n.decided ? 1 : 0}:${sim.waypoints[n.key] ?? ''}`).join('|');
+    const sig = nodes.map((n) => `${n.key}:${n.decided ? 1 : 0}:${sim.waypoints[n.key] ?? ''}:${n.lean ?? ''}:${n.why ?? ''}:${n.who ?? ''}`).join('|');
     if (sig === roadSig) return;
     roadSig = sig;
     roadBox.style.display = nodes.length ? '' : 'none';
@@ -73,21 +75,44 @@ export function expeditionScreen(app: App): Screen {
           title: tip,
           onclick: () => game.input({ kind: 'route', key: n.key, choice: v }),
         }, label);
+        // A crossroads: both ways, what each risks and holds, and who will choose.
+        const captain = sim.units.find((u) => u.id === sim.captainId && u.alive) ?? sim.units.find((u) => u.side === 'hero' && u.alive && !u.pet && !u.minion && !u.freed);
+        const going = wp ?? n.lean ?? null;
+        const cap = captain?.name ?? 'The Captain';
+        const leanWay = n.ways && n.lean ? n.ways[n.lean === 'take' ? 1 : 0].name.toLowerCase() : '';
+        // Who will choose, and what tips it: the Captain's nature, the others' mood, or the orders.
+        const who = n.who ? n.who : !n.lean ? `${cap} is torn here: it could go either way.`
+          : n.why === 'party' ? `The others are talking ${cap} round: ${leanWay}.`
+            : n.why === 'orders' ? `${cap} follows your orders: ${leanWay}.`
+            : n.why === 'grudge' ? `${cap} has a score to settle: ${leanWay}.`
+              : `${cap} ${CROSSROADS_TEXT[captain?.personality ?? 'steady']}: ${leanWay}.`;
+        const ways = n.ways ? h('div.road-ways',
+          ...n.ways.map((w, wi) => h(`div.road-way.d${w.danger}${going === (wi === 1 ? 'take' : 'skip') ? '.going' : ''}`,
+            h('b', w.name), h('span', `${w.risk}: ${w.gain}`))),
+          n.decided ? null : h('div.road-who', wp
+            ? `Your waypoint: ${n.ways[wp === 'take' ? 1 : 0].name.toLowerCase()}.`
+            : n.choice ? who : 'Only they can find it, so they lead the way.')) : null;
         return h(`div.road-row${i === 0 ? '.next' : ''}`,
           h('div.row', { style: { gap: '6px', alignItems: 'baseline' } }, h('span.road-icon', n.icon), h('span.grow', n.title)),
+          ways,
           n.choice && !n.decided && unlocked(game.state, 'waypoints') ? h('div.road-pick',
-            pick('take', n.choice.take, 'Your waypoint: the party will do this'),
-            pick('skip', n.choice.skip, 'Your waypoint: the party will do this'),
+            // (A crossroads lists its safer way first, so its buttons do too.)
+            ...(n.ways
+              ? [pick('skip', n.choice.skip, 'Your waypoint: the party goes this way'), pick('take', n.choice.take, 'Your waypoint: the party goes this way')]
+              : [pick('take', n.choice.take, 'Your waypoint: the party will do this'), pick('skip', n.choice.skip, 'Your waypoint: the party will do this')]),
             pick(null, 'Captain', "Leave it to the Captain's judgement")) : null);
       }));
   };
   // Blessings (common spells) running right now.
   const boonLine = h('div', { style: { fontSize: '13px', color: '#f2d26a', display: 'none' } });
+  // Which of the three acts the party is in, and where the trail is going (trips with a heart).
+  const actLine = h('div', { style: { fontSize: '13px', color: '#e2b84a' } });
   const tl = h('div.hud.tl.col', { style: { gap: '6px' } },
     h('h3', region.name),
     h('div.dim', { style: { fontSize: '13px' } }, `${who} · ring ${region.ring} · tier ${region.tier} · ${ex.orders.focus} · ${ex.orders.stance}`),
     h('div', { style: { fontSize: '13px', color: game.sim.time === 'night' ? '#9ec3f0' : '#c8b8a0' } },
       `${TIME_TEXT[game.sim.time].icon} ${TIME_TEXT[game.sim.time].name} · ${SEASON_TEXT[game.sim.season].icon} ${SEASON_TEXT[game.sim.season].name}`),
+    game.sim.heart ? actLine : null,
     h('div.row', { style: { justifyContent: 'space-between', fontSize: '14px' } }, h('span', 'Time left'), timeTxt),
     h('div.bar', timeBar),
     h('div.row', { style: { justifyContent: 'space-between', fontSize: '14px' } }, goldTxt, guideTxt),
@@ -221,6 +246,15 @@ export function expeditionScreen(app: App): Screen {
     const sim = game.sim;
     if (!sim) return;
     renderRoad();
+    if (sim.heart) {
+      const hh = sim.heart;
+      const place = heartTitle(hh);
+      actLine.textContent = hh.taken ? `❖ ${place}: taken`
+        : sim.phase !== 'out' ? `❖ ${place}: ${hh.decided === 'skip' ? 'left at its door' : hh.decided === 'take' ? 'left standing' : 'not reached'}`
+          : hh.decided === 'take' ? `❖ Act 3 of 3 · ${place}`
+            : sim.deep?.entered ? `❖ Act 2 of 3 · The deep · bound for ${hh.place}`
+              : `❖ Act 1 of 3 · The approach · bound for ${hh.place}`;
+    }
     if (discOpen != null && sim.finds.find((x) => x.id === discOpen)?.decided != null) closeDisc();
     // A discovery: its card opens once a hero is standing beside it; the party waits a few seconds for the
     // Guildmaster's word before the Captain decides.
@@ -234,7 +268,7 @@ export function expeditionScreen(app: App): Screen {
     }
     const left = game.timeLeftSec();
     timeTxt.textContent = sim.phase === 'home' ? `${fmtTime(left)} · heading home` : fmtTime(left);
-    timeBar.style.width = `${(100 * sim.tick) / sim.maxTicks}%`;
+    timeBar.style.width = `${(100 * sim.tick) / (sim.maxTicks + standingTicks(sim))}%`;
     goldTxt.textContent = `Gold so far: ${Math.round(sim.gold)}`;
     guideTxt.textContent = `Guidance +${sim.guidance}% gold`;
     guideTxt.title = 'Lend the party a hand (choose at discoveries, cast spells, light markers) and they bring home more gold: up to 25% more.';

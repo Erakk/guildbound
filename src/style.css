@@ -655,6 +655,15 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
 .hud .road-row { font-size: 13px; color: #d8c8a8; padding: 2px 0; }
 .hud .road-row.next { color: #f2e6cc; }
 .hud .road-row .road-icon { width: 14px; text-align: center; color: #e2b84a; flex: none; }
+/* A crossroads on the road ahead: its two ways, each with a bar in the colour of its danger. */
+.hud .road-ways { display: flex; flex-direction: column; gap: 3px; margin: 3px 0 2px 20px; }
+.hud .road-way { display: flex; flex-direction: column; font-size: 12px; line-height: 1.25; padding: 2px 6px; border-left: 3px solid #8fbf6a; background: rgba(0, 0, 0, 0.18); border-radius: 0 4px 4px 0; color: #c8b894; }
+.hud .road-way b { color: #f2e6cc; font-size: 12.5px; }
+.hud .road-way.d1 { border-left-color: #e0c060; }
+.hud .road-way.d2 { border-left-color: #e0984a; }
+.hud .road-way.d3 { border-left-color: #c8553a; }
+.hud .road-way.going { background: rgba(226, 184, 74, 0.16); }
+.hud .road-who { font-size: 12px; color: #e2b84a; }
 .hud .road-pick { display: flex; gap: 3px; margin: 3px 0 2px 20px; flex-wrap: wrap; }
 .hud .road-pick button { font: inherit; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid #6a5034; background: #2e2218; color: #c8b894; cursor: pointer; }
 .hud .road-pick button:hover { border-color: #c9a24a; color: #f2e6cc; }
@@ -895,4 +904,6 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
 @media (max-width: 760px) {
   .founding { padding: 14px 10px 80px; }
   .charters { grid-template-columns: 1fr; }
+  /* Room for the corner ornaments: a card's first and last lines start right in the corners. */
+  .panel.charter { padding: 18px 16px 22px; }
 }

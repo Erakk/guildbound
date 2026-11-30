@@ -93,7 +93,7 @@ const NEWS: Partial<Record<Feature, string>> = {
   stance: 'With the Weaponsmith\'s steel, parties can pick their fights: choose a stance when you send one out (cautious, balanced or bold).',
   retreat: 'The Temple\'s clerics advise when to turn back: choose when a party retreats when you send it out.',
   goals: 'The town council posts bounties for the trail: give a trip a goal when you send it out, for a bonus.',
-  waypoints: 'The stable-masters keep route maps: on the Watch screen, mark which side paths, chests and fights the party takes on the road ahead.',
+  waypoints: 'The stable-masters keep route maps: on the Watch screen, mark which way the party takes at a crossroads, and which chests and fights it goes for on the road ahead.',
   parties: 'The Guild Hall is growing: at level 3 it can lead a second party and keep a second scout in the field. See the War Table.',
   tribes: 'Tribes matter: three heroes of one tribe in a party unlock a bonus. See the War Table.',
 };

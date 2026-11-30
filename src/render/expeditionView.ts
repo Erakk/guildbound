@@ -18,7 +18,7 @@ import { discoverySvg } from '../art/discoveries';
 import { itemIconSvg } from '../art/items';
 import { ITEM_BY_ID } from '../core/data/items';
 import { ENEMY_BY_ID } from '../core/data/world';
-import { forkLabel } from '../core/sim/expedition';
+import { wayInfo, wayLabel } from '../core/sim/expedition';
 import type { Game } from '../game';
 
 const BIOME: Record<string, { ground: number; patch: number; path: number; pathEdge: number }> = {
@@ -258,6 +258,8 @@ export class ExpeditionView {
     if (sim.life > 0) this.settlementView(sim);
     if (sim.delve) this.delveView(sim.delve);
     if (sim.relic) this.relicView(sim.relic);
+    if (sim.heart) this.heartView(sim);
+    if (sim.deep) this.deepView(sim);
     // The Lost Caravan: a rich wreck by the road.
     for (const c of sim.chests) {
       if (!c.lead) continue;
@@ -276,7 +278,7 @@ export class ExpeditionView {
     for (const e of sim.encounters) this.encounterView(sim, e);
     for (const b of sim.ropeBridges) this.ropeView(b);
     if (sim.findSet) this.setView(sim);
-    // Crossroads: a signpost where the side path leaves, and what waits at its end.
+    // Chests on their side paths, and crossroads: a signpost where the trail parts, and what lies along each way.
     for (const f of sim.forks) {
       if (f.kind === 'hoard') {
         // A chest's side path: a plate over the chest says what kind it is and who guards it.
@@ -289,23 +291,39 @@ export class ExpeditionView {
         this.hover([f.poi], 50, () => this.forkPlates.get(f.id));
         continue;
       }
+      if (!f.ways || !f.end) continue;
+      const infos = f.ways.map((w) => wayInfo(w));
+      // The signpost has an arm for each way, the upper arm for the way that runs above the other, and
+      // each arm is painted by how dangerous its way is (green is safe, red is a hard fight).
+      const order = f.ways[0].poi.y <= f.ways[1].poi.y ? [0, 1] : [1, 0];
       const sign = new Graphics();
       sign.position.set(f.x, f.y - 40);
       sign.rect(-3, -34, 6, 40).fill(0x6e4a28).stroke({ width: 1.5, color: 0x2a1a10 });
-      sign.poly([-22, -32, 18, -32, 26, -25, 18, -18, -22, -18]).fill(0xc9a46a).stroke({ width: 1.5, color: 0x2a1a10 });
-      sign.poly([22, -14, -18, -14, -26, -7, -18, 0, 22, 0]).fill(0xb8935a).stroke({ width: 1.5, color: 0x2a1a10 });
+      sign.poly([-22, -32, 18, -32, 26, -25, 18, -18, -22, -18]).fill(DANGER_COLOR[infos[order[0]].danger]).stroke({ width: 1.5, color: 0x2a1a10 });
+      sign.poly([-22, -14, 18, -14, 26, -7, 18, 0, -22, 0]).fill(DANGER_COLOR[infos[order[1]].danger]).stroke({ width: 1.5, color: 0x2a1a10 });
       this.ground.addChild(sign);
-      const site = new Graphics();
-      site.position.set(f.poi.x, f.poi.y);
-      drawSite(site, f.kind);
-      this.ground.addChild(site);
-      // What it is and what it does, on a little plate over it.
-      const { title, text } = forkLabel(f);
-      const plate = makePlate(title, text);
-      plate.position.set(f.poi.x, f.poi.y - 150);
-      this.fxLayer.addChild(plate);
-      this.forkPlates.set(f.id, plate);
-      this.hover([{ x: f.poi.x, y: f.poi.y - 40 }, { x: f.x, y: f.y - 60 }], 60, () => this.forkPlates.get(f.id));
+      const post = makePlate('A crossroads', order.map((i) => `${infos[i].name}: ${infos[i].risk.toLowerCase()}`).join('  ·  '));
+      post.position.set(f.x, f.y - 130);
+      this.fxLayer.addChild(post);
+      this.hover([{ x: f.x, y: f.y - 60 }], 60, () => post);
+      // What lies along each way stands just off the trail, on the outside of the bend, under its plate:
+      // the way's name, the risk and what there is to gain.
+      const cx = (f.x + f.end.x) / 2;
+      const cy = (f.y + f.end.y) / 2;
+      for (const w of f.ways) {
+        const out = Math.hypot(w.poi.x - cx, w.poi.y - cy) || 1;
+        const sx = w.poi.x + ((w.poi.x - cx) / out) * 80;
+        const sy = w.poi.y + ((w.poi.y - cy) / out) * 80;
+        const site = new Graphics();
+        site.position.set(sx, sy);
+        drawSite(site, w.kind);
+        this.ground.addChild(site);
+        const { title, text } = wayLabel(w);
+        const plate = makePlate(title, text);
+        plate.position.set(sx, sy - 150);
+        this.fxLayer.addChild(plate);
+        this.hover([{ x: sx, y: sy - 40 }, w.poi, w.pts[1]], 60, () => plate);
+      }
     }
     this.cam = { ...sim.leader };
   }
@@ -432,6 +450,59 @@ export class ExpeditionView {
   }
 
   /** Shrine of the Old Gods: standing stones round an altar, glowing. */
+  /** The area's heart at the end of the trail, and before it the door where the Captain decides. */
+  private heartView(sim: Sim) {
+    const hh = sim.heart!;
+    const art = new Graphics();
+    art.position.set(hh.x + 200, hh.y - 30);
+    drawHeart(art, hh.art);
+    this.ground.addChild(art);
+    const plate = makePlate(hh.place[0].toUpperCase() + hh.place.slice(1), `The heart of ${sim.region.name}: ${hh.keeper} keeps the best of the loot here`);
+    plate.position.set(hh.x + 200, hh.y - 200);
+    this.fxLayer.addChild(plate);
+    this.hover([{ x: hh.x + 200, y: hh.y - 60 }, { x: hh.x + 60, y: hh.y - 20 }], 110, () => plate);
+    // The door: a banner post either side of the trail.
+    const { p, dir } = pointAt(sim, hh.at);
+    const g = new Graphics();
+    const posts = [-1, 1].map((s) => ({ x: p.x - dir.y * 62 * s, y: p.y + dir.x * 62 * s }));
+    for (const { x, y } of posts) {
+      g.ellipse(x, y + 4, 12, 4).fill({ color: 0x000000, alpha: 0.25 });
+      g.rect(x - 3.5, y - 66, 7, 70).fill(0x5a3a22).stroke({ width: 2, color: 0x2a1a10 });
+      g.poly([x + 4, y - 64, x + 34, y - 55, x + 4, y - 44]).fill(0x8e2b23).stroke({ width: 1.5, color: 0x2a1a10 });
+      g.circle(x, y - 71, 6).fill(0xe8dcc0).stroke({ width: 1.5, color: 0x2a1a10 });
+    }
+    this.ground.addChild(g);
+    const door = makePlate(`The door of ${hh.place}`, 'Here the Captain decides: go in, or turn for home');
+    door.position.set(p.x, p.y - 140);
+    this.fxLayer.addChild(door);
+    this.hover(posts.map((q) => ({ x: q.x, y: q.y - 30 })), 50, () => door);
+  }
+
+  /** The boundary stone where the deep begins. */
+  private deepView(sim: Sim) {
+    const d = sim.deep!;
+    const { dir } = pointAt(sim, d.at);
+    const x = d.x - dir.y * 78;
+    const y = d.y + dir.x * 78;
+    const g = new Graphics();
+    g.ellipse(x, y + 14, 20, 6).fill({ color: 0x000000, alpha: 0.22 });
+    g.poly([x - 13, y + 14, x - 11, y - 30, x - 3, y - 42, x + 8, y - 38, x + 13, y + 14]).fill(0x8e8a7a).stroke({ width: 2.5, color: 0x3e3a34 });
+    g.moveTo(x - 5, y - 22).lineTo(x + 5, y - 22).stroke({ width: 2, color: 0x3e3a34 });
+    g.moveTo(x - 5, y - 12).lineTo(x + 6, y - 14).stroke({ width: 2, color: 0x3e3a34 });
+    g.moveTo(x - 4, y - 2).lineTo(x + 5, y - 2).stroke({ width: 2, color: 0x3e3a34 });
+    // A warning beside it, so nobody takes it for one of the old standing stones: a skull on a stake.
+    g.rect(x + 22, y - 34, 5, 48).fill(0x5a3a22).stroke({ width: 1.5, color: 0x2a1a10 });
+    g.circle(x + 24.5, y - 42, 9).fill(0xe8dcc0).stroke({ width: 2, color: 0x2a1a10 });
+    g.circle(x + 21, y - 43, 2.2).fill(0x2a1a10);
+    g.circle(x + 28, y - 43, 2.2).fill(0x2a1a10);
+    g.rect(x + 21, y - 36, 7, 3).fill(0x2a1a10);
+    this.ground.addChild(g);
+    const plate = makePlate(`The deep of ${sim.region.name}`, 'Past this stone: full-strength bands and richer pickings');
+    plate.position.set(x, y - 100);
+    this.fxLayer.addChild(plate);
+    this.hover([{ x, y: y - 14 }], 50, () => plate);
+  }
+
   private relicView(r: { x: number; y: number }) {
     const g = new Graphics();
     g.ellipse(r.x, r.y, 70, 22).fill({ color: 0xf1d27a, alpha: 0.18 });
@@ -1407,6 +1478,8 @@ function drawSpell(g: Graphics, id: string, r: number) {
 }
 
 const CHEST_TITLE: Record<string, string> = { crate: 'Crate', chest: 'Iron-bound chest', strongbox: 'Locked strongbox', ornate: 'Ornate chest' };
+/** A signpost arm's paint, by how dangerous its way is: safe, uncertain, guarded, a hard fight. */
+const DANGER_COLOR = [0x8fbf6a, 0xe0c060, 0xe0984a, 0xc8553a];
 
 /** A chest, by kind: a plain crate, an iron-bound chest, a locked strongbox, or an ornate gilded one. */
 function drawChest(g: Graphics, open: boolean, kind = 'chest') {
@@ -1580,8 +1653,22 @@ function drawScenery(g: Graphics, biome: string, x: number, y: number, rng: Rng)
 }
 
 function drawSite(g: Graphics, kind: string) {
-  g.ellipse(0, 18, 70, 18).fill({ color: 0x000000, alpha: 0.15 });
+  if (kind !== 'road') g.ellipse(0, 18, 70, 18).fill({ color: 0x000000, alpha: 0.15 });
   switch (kind) {
+    case 'road':
+      // The old road: a milestone.
+      g.ellipse(0, 15, 18, 5).fill({ color: 0x000000, alpha: 0.2 });
+      g.roundRect(-10, -28, 20, 42, 8).fill(0xb4ad9c).stroke({ width: 2, color: 0x4e4a40 });
+      g.rect(-5, -16, 10, 2).fill(0x6e6a5e);
+      g.rect(-5, -10, 10, 2).fill(0x6e6a5e);
+      break;
+    case 'lost':
+      // The overgrown track: a thicket of brambles, and no telling what is under it.
+      for (const [x, y, r] of [[-34, 2, 18], [28, -2, 20], [-6, -18, 17], [6, 10, 15], [-22, -24, 11], [22, -26, 12]]) g.circle(x, y, r).fill({ color: 0x3f6a34, alpha: 0.95 }).stroke({ width: 1.5, color: 0x24401e });
+      g.moveTo(-50, 14).quadraticCurveTo(-12, -52, 44, 12).stroke({ width: 2.5, color: 0x2e4a26 });
+      g.moveTo(-30, 16).quadraticCurveTo(10, -30, 54, 4).stroke({ width: 2, color: 0x2e4a26 });
+      for (const [x, y] of [[-20, -8], [12, -22], [30, 2], [-38, 8]]) g.circle(x, y, 2.5).fill(0xa8324a);
+      break;
     case 'ruins':
       g.poly([-24, 16, -24, -44, -18, -50, -12, -44, -6, -54, 0, -46, 8, -50, 14, -42, 24, -40, 24, 16]).fill(0xc9be9e).stroke({ width: 2.5, color: 0x4e4232 });
       g.poly([6, 16, 6, -46, 14, -42, 24, -40, 24, 16]).fill(0x9c9178);
@@ -1680,6 +1767,47 @@ function drawSite(g: Graphics, kind: string) {
       g.roundRect(-12, -14, 24, 30, 10).fill(0x1e1a16);
       g.circle(0, -38, 6).fill(0x7ff2c9, 0.8);
       break;
+  }
+}
+
+/** The picture at the end of the trail: the area's heart. */
+function drawHeart(g: Graphics, art: string) {
+  switch (art) {
+    case 'hall':
+      // A stockade with a hall behind it.
+      g.rect(-60, -92, 120, 60).fill(0x8a6a44).stroke({ width: 2.5, color: 0x2a1a10 });
+      g.poly([-74, -90, 0, -136, 74, -90]).fill(0x5a3a22).stroke({ width: 2.5, color: 0x2a1a10 });
+      g.rect(-2, -172, 4, 40).fill(0x4a3020);
+      g.poly([2, -172, 34, -162, 2, -152]).fill(0x8e2b23).stroke({ width: 1.5, color: 0x2a1a10 });
+      for (let i = -4; i <= 4; i++) g.poly([i * 22 - 9, 26, i * 22 - 9, -30, i * 22, -46, i * 22 + 9, -30, i * 22 + 9, 26]).fill(0x7a5a38).stroke({ width: 2, color: 0x2a1a10 });
+      break;
+    case 'crypt':
+      g.scale.set(1.5);
+      drawSite(g, 'crypt');
+      break;
+    case 'stones':
+      g.ellipse(0, 10, 110, 34).fill({ color: 0x000000, alpha: 0.16 });
+      for (const [x, y, tall] of [[-90, 6, 70], [-48, -22, 92], [0, -32, 104], [48, -22, 88], [90, 6, 72]]) {
+        g.poly([x - 13, y + 16, x - 10, y - tall, x + 2, y - tall - 10, x + 12, y - tall + 4, x + 14, y + 16]).fill(0x6e6a72).stroke({ width: 2.5, color: 0x2a2630 });
+      }
+      g.ellipse(0, 4, 46, 14).fill({ color: 0xb48cf0, alpha: 0.22 });
+      break;
+    case 'pool':
+      g.ellipse(0, 0, 120, 44).fill(0x1e1a22).stroke({ width: 3, color: 0x3a3440 });
+      g.ellipse(-10, -4, 84, 26).fill({ color: 0x3a2a4a, alpha: 0.8 });
+      for (const [x, y, r] of [[-40, -6, 6], [18, 4, 8], [50, -10, 5], [-8, 10, 4]]) g.circle(x, y, r).stroke({ width: 2, color: 0x8a7aa0 });
+      break;
+    default:
+      // A den: a cave mouth in a mound of rock, with what is left of earlier visitors.
+      g.ellipse(0, 20, 130, 26).fill({ color: 0x000000, alpha: 0.18 });
+      g.poly([-120, 20, -96, -50, -40, -104, 30, -112, 92, -70, 124, 20]).fill(0x7c766a).stroke({ width: 3, color: 0x2a2620 });
+      g.poly([-52, 20, -46, -34, -8, -62, 34, -40, 46, 20]).fill(0x14100c);
+      g.poly([-84, 20, -70, -10, -56, 20]).fill(0x6a645a).stroke({ width: 2, color: 0x2a2620 });
+      for (const [x, y] of [[-70, 30], [58, 28], [84, 36]]) {
+        g.ellipse(x, y, 10, 3).fill(0xe8dcc0);
+        g.circle(x - 10, y, 3.5).fill(0xe8dcc0);
+        g.circle(x + 10, y, 3.5).fill(0xe8dcc0);
+      }
   }
 }
 

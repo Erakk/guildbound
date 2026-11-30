@@ -9,7 +9,7 @@ import { MATERIALS } from './types';
 import { REGION_BY_ID, REGIONS } from './data/world';
 import { canReach, holdNeed, holdOf, secured } from './hold';
 import { buildCost } from './town';
-import { beaconAreas, beaconLit, BEACONS } from './beacons';
+import { beaconAreas, beaconLit, BEACONS, beaconWay } from './beacons';
 
 /** Where each material turns up, for hints. */
 const SOURCE: Record<Material, string> = {
@@ -156,7 +156,7 @@ export function nextGoals(s: GameState): string[] {
     const next = BEACONS.find((b) => !beaconLit(s, b.id) && at[b.id]);
     if (next) {
       const where = REGION_BY_ID[at[next.id]];
-      goals.push(`Light ${next.name}: it stands at ring 6 to ${next.side}${s.explored.includes(where.id) ? `, in ${where.name}` : ''}. Beat every monster group there in one trip, and scouts can map that whole side of the Marches without waiting for the guild's hold.`);
+      goals.push(`Light ${next.name}: it stands at ring 6 to ${beaconWay(next)}${s.explored.includes(where.id) ? `, in ${where.name}` : ''}. Beat every monster group there in one trip, and scouts can map that whole side of the Marches without waiting for the guild's hold.`);
     }
   }
   if (lvl('magetower') < 1 && s.tripsCompleted >= 4) goals.push('Build the Mage Tower to open the spellbook: blessings for gold, materials and XP, and later battle magic.');

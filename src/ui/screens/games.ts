@@ -53,7 +53,8 @@ function entryModal(app: App, t: TrialDef) {
       h('h2', `${t.rule.name} at ${region.name}`),
       h('p.muted', `${t.rule.text} Pick ${t.size}. Everyone fights at level ${t.level} with ${t.stars} stars and no gear; the first one picked leads. The trial is fought at once, and the heroes stay home.`),
       b.threats.length ? h('div.dim', { style: { fontSize: '13px' } }, 'Out there: ' + b.threats.map((x) => `${ROLE_INFO[x.role].name.toLowerCase()} ${Math.round(x.share * 100)}%${x.answers.length ? ` (${x.answers.join(', ')})` : ''}`).join(' · ')) : null,
-      h('div.grid-cards', { style: { maxHeight: '420px', overflow: 'auto' } }, [...s.roster].sort((x, y) => HERO_BY_ID[x.defId].name.localeCompare(HERO_BY_ID[y.defId].name)).map((x) => {
+      // (The padding keeps the first row's ribbons, which stand above their cards, inside the scrolling box.)
+      h('div.grid-cards', { style: { maxHeight: '420px', overflow: 'auto', paddingTop: '12px' } }, [...s.roster].sort((x, y) => HERO_BY_ID[x.defId].name.localeCompare(HERO_BY_ID[y.defId].name)).map((x) => {
         const barred = !!t.rule.allows && !t.rule.allows(x);
         const on = picked.includes(x.uid);
         return heroCard(x, { small: true, dim: barred || (!on && picked.length >= t.size), ribbon: on ? { text: picked[0] === x.uid ? 'Leads' : 'Entered', kind: 'up' } : undefined,

@@ -228,8 +228,8 @@ export const PERSONALITY_TEXT: Record<Personality, string> = {
   shy: 'Keeps behind tougher allies; enemies tend to overlook them.',
   protective: 'Draws enemies away from wounded friends.',
   gloryhound: 'Goes for the biggest enemy on the field and hits it harder.',
-  greedy: 'Grabs chests even mid-fight. Wants the treasure path at a crossroads.',
-  curious: 'Spots extra discoveries and chests. Wants to explore every side path, and to open every chest.',
+  greedy: 'Grabs chests even mid-fight. At a crossroads, wants the way with the treasure.',
+  curious: 'Spots extra discoveries and chests. At a crossroads, wants the way nobody knows; and wants every chest opened.',
   steady: 'No quirks: follows orders exactly.',
 };
 

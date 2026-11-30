@@ -2,7 +2,7 @@ import { TRIBE_BONUS, TRIBE_NAMES } from '../../core/data/heroes';
 import { REGION_BY_ID } from '../../core/data/world';
 import { def, power } from '../../core/heroes';
 import { heroByUid, MAX_PARTIES, PARTY_NAMES, PARTY_UNLOCK, partyOf } from '../../core/state';
-import { captainStyle, captainText } from '../../core/data/captains';
+import { captainStyle, captainText, CROSSROADS_TEXT } from '../../core/data/captains';
 import { heroStrength } from '../../core/town';
 import type { Row, Tribe } from '../../core/types';
 import type { App, Screen } from '../app';
@@ -150,6 +150,7 @@ export function partyScreen(app: App): Screen {
           const style = captainStyle(cap.defId);
           return h('div', { style: { fontSize: '14px', borderTop: '1px solid #4a3626', paddingTop: '6px' } },
             h('b', 'Captain: '), `${def(cap).name} · `, h('span', { style: { color: ({ great: '#6fcb6a', good: '#a8d878', mixed: '#e0b04a', poor: '#e07a6a', plain: '#c8b8a0' })[style.grade] } }, captainText(cap.defId)),
+            h('div', { style: { fontSize: '13px', color: '#d8c8a8' } }, h('b', 'At a crossroads: '), `${CROSSROADS_TEXT[def(cap).personality]}.`),
             h('div.dim', { style: { fontSize: '12px' } }, 'Every hero leads differently. Some are born to it; some should never be asked.'));
         })());
     };

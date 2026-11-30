@@ -236,7 +236,8 @@ export function expeditionScreen(app: App): Screen {
     timeTxt.textContent = sim.phase === 'home' ? `${fmtTime(left)} · heading home` : fmtTime(left);
     timeBar.style.width = `${(100 * sim.tick) / sim.maxTicks}%`;
     goldTxt.textContent = `Gold so far: ${Math.round(sim.gold)}`;
-    guideTxt.textContent = `Guidance +${sim.guidance}%`;
+    guideTxt.textContent = `Guidance +${sim.guidance}% gold`;
+    guideTxt.title = 'Lend the party a hand (choose at discoveries, cast spells, light markers) and they bring home more gold: up to 25% more.';
     manaTxt.textContent = `Mana ${Math.floor(sim.mana)} / ${MANA_MAX}`;
     if (sim.area.kind !== 'calm') {
       const goal = sim.area.kind === 'infested' ? 'clear the goblin camp on the trail' : sim.area.kind === 'corrupted' ? 'destroy the Gloom Heart' : 'rout the warbands';

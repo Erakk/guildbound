@@ -3,6 +3,8 @@
 
 import type { PackType } from './data/packs';
 import type { Quest } from './quests';
+import type { TripMods } from './mods';
+import type { TrialResult } from './trial';
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 export const RARITIES: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
@@ -274,6 +276,8 @@ export interface ActiveExpedition {
   areaLevel?: number;
   /** The tutorial's first trip: heroes can't be knocked out. */
   safe?: boolean;
+  /** What the guild's charter, specialisations and town jobs gave the party when it left (core/mods). */
+  mods?: TripMods;
   /** The time of day and season when the party left. */
   time?: 'day' | 'night';
   season?: 'spring' | 'summer' | 'autumn' | 'winter';
@@ -379,6 +383,9 @@ export interface SiegeReport {
   hordeDefeated: number;
 }
 
+/** What a retired guild hands on to the next one founded: one item from its stores, or one of its heroes' line. */
+export interface Legacy { kind: 'item' | 'hero'; id: string; from: string }
+
 /** How an area is doing: calm, or one of three kinds of trouble. */
 export type AreaKind = 'calm' | 'infested' | 'corrupted' | 'besieged';
 
@@ -453,6 +460,27 @@ export interface GameState {
   reports: ExpeditionReport[];
   nextUid: number;
   lastSeen: number;
+  /** Beacons lit in the far Marches (core/beacons): beacon ids. */
+  beacons?: string[];
+  /** The Guild Games (core/trial): the guild's attempts, one a week, newest last. */
+  trials?: TrialResult[];
+  /** Heroes posted to buildings (core/jobs): building id -> hero uid. */
+  jobs?: Record<string, string>;
+  /** Heroes the Guildmaster has watched about town (hero def ids): their habits are known. */
+  noticed?: string[];
+  /** The path each building took at level 3 (data/specs): building id -> specialisation id. For good. */
+  specs?: Record<string, string>;
+  /** The guild's name and its charter (data/charters): chosen when it was founded. */
+  guildName?: string;
+  charter?: string;
+  /** When the guild was founded (ms). */
+  founded?: number;
+  /** What an earlier, retired guild left this one: an item or a hero, and that guild's name. */
+  heir?: Legacy;
+  /** The guild's world (data/world setWorld): 0 or missing is the classic map. */
+  worldSeed?: number;
+  /** How far into the hour the guild was founded (ms): its own clock starts at dawn (see Game.clock). */
+  dawn?: number;
   tripsCompleted: number;
   spells: Record<string, OwnedSpell>;
   /** Spell ids in the order of their hotkeys. */

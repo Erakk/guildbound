@@ -24,6 +24,7 @@ import { MATERIAL_NAMES } from '../core/data/buildings';
 import { tavernPackReady } from '../core/town';
 import { totalPacksReady } from '../core/packs';
 import { MATERIALS } from '../core/types';
+import { foundingOverlay } from './screens/founding';
 
 export type ScreenName = 'guild' | 'town' | 'heroes' | 'party' | 'packs' | 'spells' | 'achievements' | 'map' | 'expedition' | 'embassy';
 
@@ -65,6 +66,18 @@ export class App {
       }
     }, 2000);
     this.go('town');
+    if (game.needsFounding) this.showFounding();
+  }
+
+  /** No guild on this page of the books yet: the founding screen, over everything else. */
+  private founding: HTMLElement | null = null;
+  private showFounding() {
+    if (this.founding?.isConnected) return;
+    this.guide.style.display = 'none';
+    this.founding = foundingOverlay(this, () => {
+      this.founding = null;
+      this.go('town');
+    });
   }
 
   go(name: ScreenName) {
@@ -136,6 +149,10 @@ export class App {
   }
 
   private onState() {
+    if (this.game.needsFounding) {
+      this.showFounding();
+      return;
+    }
     this.showToasts();
     this.renderTop();
     this.renderGuide();
@@ -237,7 +254,7 @@ export class App {
       ),
       h('div.res',
         ...chips,
-        open('clock') ? clock(this.game.now()) : null,
+        open('clock') ? clock(this.game.clock()) : null,
         h('span.item', h('span.coin'), h('span.num', s.gold.toLocaleString()), h('span.lbl', 'Gold')),
         // Materials appear as the guild starts collecting them: only the ones it has had so far.
         open('materials') ? h('span.item.mat', { title: MATERIALS.map((m) => `${MATERIAL_NAMES[m]} ${s.materials[m]}`).join(', ') },

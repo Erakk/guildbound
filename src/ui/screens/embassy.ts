@@ -64,7 +64,7 @@ export function embassyScreen(app: App): Screen {
         h('div.row', { style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid #4a3626', paddingTop: '8px' } },
           h('div.grow.col', { style: { gap: '1px' } }, h('b', { style: { fontSize: '13px' } }, gear.name),
             h('span.dim', { style: { fontSize: '12px' } }, gear.lore ?? ''),
-            h('span.dim', { style: { fontSize: '12px' } }, gearBlock && gearBlock.startsWith('Teaches') ? gearBlock : `Costs ${costText(emb.gearCost(t))}.`)),
+            h('span.dim', { style: { fontSize: '12px' } }, gearBlock && gearBlock.startsWith('Teaches') ? gearBlock : `Costs ${costText(emb.gearCost(t, s))}.`)),
           h('button.btn.small', { disabled: !!gearBlock, title: gearBlock ?? '', onclick: () => { app.game.craftTribeGear(t); render(); } }, 'Craft')));
     };
     setChildren(el,

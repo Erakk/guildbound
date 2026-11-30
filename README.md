@@ -337,6 +337,79 @@ The party turns back later while underground, and climbs back up the stairs on t
 
 **Field stones near town:** in the first ring only the Watchtower ruins give stone, and Town Hall 2 needs 25. Now every trip to a first-ring area whose land gives no stone (Greenhollow, the Old Mill, Brackenwood, Saltshore, Reedwater) brings home 2 + tier stone from tumbled field walls along the road (3 to 4 a trip), so the town keeps growing; hills, ruins and mountains still give far more (12-16 a trip). `FIELD_STONE` and `FIELD_STONE_RING` in `sim/expedition.ts`.
 
+**Choices that matter, a friendlier first hour, reasons to start again (phase 5b):** ten changes from one playtest review. (Packs are untouched: what is in them stays random, and good cards stay rare.)
+
+*The first ten minutes*
+
+- **The tutorial trip waits at its campfire.** The party stops there for up to 45 seconds (`TUTORIAL_DECIDE_SEC`) until the Guildmaster chooses; on later trips it is still 6. The wait doesn't shorten the trip (the day is that much longer), the party doesn't turn for home in the middle of it, and the guide moves on once the campfire is settled, whoever decided.
+- **Focus opens with the end of the guide**, not with the Guild Hall at level 2: "what do we want from this trip?" is the first real order, and Gather is how a new guild gets its stone. The other orders still come with their buildings. (This replaces the Focus row under "Trip orders open with the town".)
+- **A new guild's clock starts at dawn** (`GameState.dawn`, `Game.clock()`): the first look at Greyford is by daylight, whatever the hour on the shared clock. Older guilds keep theirs.
+- **The Tavern's first free pack comes after 15 minutes** (`FIRST_TAVERN_PACK_MS`); after that, the full interval. Its panel no longer promises Recruit Packs to a guild that gets Novice ones.
+- **A sealed chest near town holds a Novice Pack**, like every other find in the first ring, and the tutorial trip has none (it used to hand over a whole Recruit Pack one trip in ten, before packs were introduced).
+- **The hero window starts smaller.** Every stat says what it is for (under the number, and in full on hover). The fight numbers appear after the first trip, the ascension box after the first pack. While the guide is on "Gear up", the backpack is at the top of the window.
+- **Less noise:** no "Guide: … done" notes, the Hall of Deeds opens with the third trip (not with the first report), the chronicle's cart holds the one sword it gives, and Guidance says what it is (gold for the hand you lent, up to 25%).
+
+*Decisions*
+
+- **A scout no longer keeps the party at home.** Scouts are counted on their own (one in the field at first, two from Guild Hall 3; `scoutSlots`), and a party whose member is out scouting may leave without them, one hero short (`travellers`). The Map says who would stay behind and shows the power of those who would go. (This replaces "Scouts take an outing", phase 4f.)
+- **Class edges and the area briefing** (`core/briefing.ts`). Every class is at its best against one kind of enemy:
+
+  | Class | Edge |
+  | --- | --- |
+  | Warrior, Paladin | take 10% less from brutes |
+  | Ranger | +15% damage to beasts and skirmishers |
+  | Beastmaster | +15% damage to beasts |
+  | Rogue | +15% damage to archers, casters and healers |
+  | Mage | +15% damage to swarms |
+  | Necromancer | +15% damage to brutes |
+  | Cleric | the party takes 8% less from casters while the Cleric stands |
+  | Bard | the party takes 8% less from archers while the Bard stands |
+  | Dragonslayer | (as before) big monsters and dragonkin |
+
+  The Map's area panel has a new block, **What to expect**: the kinds of enemy that make up the area (with their share), who in the party that would go has the edge on each, what class would if nobody does, big monsters, and grudges that apply. The hero window shows each class's edge.
+- **Building specialisations** (`core/data/specs.ts`). At level 3 a building takes one of two paths, for good; its panel in town offers the choice.
+
+  | Building | One path | Or the other |
+  | --- | --- | --- |
+  | Town Hall | Masons' Lodge: building takes 25% less time | Treasury: buildings cost 20% less gold |
+  | Guild Hall | Drill Yard: +10% XP from trips | Barracks: heroes at home get a quarter of every trip's XP |
+  | Tavern | Coaching Inn: free packs 20% sooner | Fighting Pit: parties set out with +8% health |
+  | Weaponsmith | Master Forge: both smithies forge in half the time | Whetstones: +6% damage on trips |
+  | Armorer | Fitting Room: a shield worth 8% of health on every hero | Quartermaster: +15% materials |
+  | Temple | Infirmary: wounds heal 40% faster, healing at once costs half | Chapel of Blessings: +10% healing on trips |
+  | Market | Trade House: selling pays 25% more | Caravanserai: materials cost 25% less |
+  | Mage Tower | Observatory: mana returns 20% faster | Library: every spell is cast one level higher |
+  | Stables | Courier Post: scouts back 30% sooner | Wagon Train: +10% gold from trips |
+  | Embassy | Chancery: reputation grows 50% faster | Trading Post: tribe gear recipes cost half |
+- **Jobs in town, from the hidden habits** (`core/jobs.ts`). Every building has a post for one hero who isn't in a party: a striker at the forge (smithies 20% faster), a host at the Tavern, a warden of the sick at the Temple, and so on. A hero posted where their habit takes them anyway is in their element and does twice as much (Brannoc at the forge: 40%). Nothing lists the habits: watch a hero in town for a moment (or click them) and the game notes what you saw; from then on the list for a post marks them "Often seen here". A post counts for nothing while its holder is scouting or wounded, and joining a party gives it up.
+
+*Reasons to start again*
+
+- **Guild charters** (`core/data/charters.ts`). A new guild is founded under a charter, chosen on a founding screen along with its name: the Free Company (a fuller purse, nothing else), or one of the eight tribes', each with a boon, a price and one of its own joining the first five.
+
+  | Charter | Gives | Costs | Joins |
+  | --- | --- | --- | --- |
+  | The Crown Charter (Freeholders) | 15% more gold from trips | buildings cost 25% more gold | Rowan |
+  | The Deep-hall Compact (Ironroot) | building in half the time, 25% more stone and iron | Tavern packs 30% slower | Dorrik |
+  | The Greenwood Pact (Thornkin) | scouts back in half the time, harder to spot | 10% less gold | Briar |
+  | The Warband (Ashborn) | 10% more damage | wounds take twice as long | Urzog |
+  | The Tide-bound (Fenfolk) | 50% more herbs and hides; one Fenfolk is enough to swim | building takes half again as long | Mudtail |
+  | The Night Court (Moonveil) | 15% more XP | every trip leaves at night | Pip |
+  | The Oath of Dawn (Dawnwings) | 15% more healing; a knockout costs a fifth of the haul | the retreat line is 10 points higher | Caelum |
+  | The Long Watch (Hollowed) | trips last 15% longer; wounds heal twice as fast | Tavern packs half again as slow | Hollis |
+
+  Guilds from before charters have none and play as they always did.
+- **A world per guild** (`setWorld` in `core/data/world.ts`). A new guild gets a world seed (or, by choice, the classic map). The first ring is the same everywhere. Further out, most hand-made areas have a guest (one more kind of monster that "has moved in", so the briefing differs from guild to guild), rings 4 to 10 are rolled again (other lands, names, monsters, lairs), and half the worlds are flipped north to south. East stays east and west stays west, so the fire-lands, the sea and everything said about who lives next to whom still hold. Older saves keep the classic map.
+- **Three save slots, retiring, and what a guild leaves behind.** The Guild Hall's new panel, **The guild's books**, shows the guild's name, charter and world, the three pages (play another, found a guild on an empty one, delete), and the annals. Retiring a guild gives it a line in the annals and lets it leave one thing to the next guild founded on any page: a piece of gear from its stores, or one hero whose line carries on (the new guild gets the same card, new and untrained). The first slot uses the old save key, so an existing save is simply page one. A save that can't be read is never thrown away: a copy is kept beside it.
+- **The Guild Games** (`core/trial.ts`): one trial a week, the same all week, one attempt. It names a place (a hand-made area of tier 2 to 4), a rule about who may go (only Commons; no healers; nobody to hold the line; four heroes; one of each class; three of one tribe; five strangers; everyone in the back row) and a strength every entrant is brought to (the same level, three stars, no gear). So the roster's breadth decides, not its level. The trial is fought at once by the heroes alone and scored; bronze is coming home, silver is coming home with nobody knocked out, gold is beating every group as well. Medals pay in Recruit pieces or a pack. Nothing is risked: no wounds, no XP, and the heroes stay home. The Guild Hall keeps the record. Open to guilds with 7 heroes or more.
+- **The six beacons** (`core/beacons.ts`): authored goals for the generated far Marches. An old beacon stands at ring 6 in each of the six directions. Beat every monster group in its area in one trip and it is lit: from then on scouts map any land on that side of the Marches (ring 4 out) that touches land already on the map, without waiting for the guild's hold. Each pays a Champion Pack; all six is a new deed (three more). The Map marks beacon areas, and Next Goals names the nearest unlit one.
+
+*Under the hood*
+
+- `core/mods.ts` is where the charter, the specialisations and the posts add up. What a party takes along (`tripMods`) is worked out when it leaves and kept with the trip, so trips still replay exactly; the town's numbers (`townMult`) are asked when needed.
+- Tests: `tests/improvements.test.ts` (25 tests, one group per change above).
+- Balance: class edges were measured and trimmed. The starter party (3★, level 14) at Stormcliff, where its Warrior has the edge on most of what lives there, comes home 57% of the time (80 trips), from 49% without edges; near town at 1★ nothing changes. Not measured: charters, specialisations and posts stacked on top. The recommended powers are unchanged, so they read on the safe side for a guild that has collected several of these.
+
 **Traits and signatures do what the card says (phase 5a):** until now a hero's trait and signature ability were only words on the card. Now all 58 heroes have both, as plain data in `core/data/traits.ts` (the card's text is written from the same table), read by the fight code in `sim/expedition.ts` and `sim/signatures.ts`.
 
 - **Traits are always on.** A few of the kinds:

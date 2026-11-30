@@ -882,3 +882,17 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
   .disc-opt b { font-size: 13px; }
   .disc-opt span { font-size: 12px; }
 }
+
+/* Founding a guild: the charter screen over everything else (under windows, over the guide). */
+.founding { position: fixed; inset: 0; z-index: 48; overflow: auto; padding: 28px 20px 60px; background: radial-gradient(ellipse at top, #3a2a1c 0%, #1e150d 70%); }
+.founding-in { max-width: 1080px; margin: 0 auto; }
+.charters { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.charter { border: 2px solid #4a3626; transition: border-color 0.15s, transform 0.15s; }
+.charter:hover { border-color: #8a6a3a; }
+.charter.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(226, 184, 74, 0.25); }
+.name-input { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 8px; border: 2px solid #6a4e30; background: #1e150d; color: #f3e6c8; max-width: 420px; }
+.name-input:focus { outline: none; border-color: var(--gold); }
+@media (max-width: 760px) {
+  .founding { padding: 14px 10px 80px; }
+  .charters { grid-template-columns: 1fr; }
+}

@@ -15,6 +15,7 @@ import { HERO_BY_ID, HEROES } from './data/heroes';
 import { REGION_BY_ID } from './data/world';
 import { TRIBE_MATERIALS } from './heroes';
 import { addHero } from './state';
+import { townMult } from './mods';
 import type { Cost, ExpeditionReport, GameState, HeroDef, Tribe } from './types';
 
 export const TRIBES: Tribe[] = ['freeholders', 'ironroot', 'thornkin', 'ashborn', 'fenfolk', 'moonveil', 'dawnwings', 'hollowed'];
@@ -125,19 +126,21 @@ export function nextTask(s: GameState, t: Tribe): { title: string; text: string 
 }
 
 /** Crafting the tribe's gear (once an Ally). */
-export function gearCost(t: Tribe): Cost {
+export function gearCost(t: Tribe, s?: GameState): Cost {
   const [a, b] = TRIBE_MATERIALS[t];
-  return { gold: 450, [a]: 15, [b]: 15 };
+  // (An Embassy with a Trading Post gets the recipes at half price.)
+  const k = s ? townMult(s, 'recipeCost') : 1;
+  return { gold: Math.round(450 * k), [a]: Math.ceil(15 * k), [b]: Math.ceil(15 * k) };
 }
 export function gearBlock(s: GameState, t: Tribe): string | null {
   if (!embassyOpen(s, t)) return 'Open this tribe\'s embassy first.';
   if (rep(s, t) < MILESTONES[1].at) return `Teaches its recipe at ${MILESTONES[1].at} reputation (Ally).`;
-  if (!canPay(s, gearCost(t))) return 'Not enough gold or materials.';
+  if (!canPay(s, gearCost(t, s))) return 'Not enough gold or materials.';
   return null;
 }
 export function craftGear(s: GameState, t: Tribe): boolean {
   if (gearBlock(s, t)) return false;
-  pay(s, gearCost(t));
+  pay(s, gearCost(t, s));
   s.items.push({ uid: `i${s.nextUid++}`, defId: TRIBE_GEAR[t] });
   return true;
 }
@@ -156,7 +159,7 @@ export function tribeTrip(s: GameState, r: ExpeditionReport): string[] {
     const name = tribeName(t);
     const home = r.regionId === TRIBE_HOME[t];
     const quest = home && kin >= 5 && party.length >= 5;
-    const gained = quest ? 10 : 2;
+    const gained = Math.round((quest ? 10 : 2) * townMult(s, 'repGain'));
     const crossed = addRep(s, t, gained);
     if (quest) {
       s.tribePacks = { ...(s.tribePacks ?? {}), [t]: tribePacks(s, t) + 1 };

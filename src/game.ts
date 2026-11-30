@@ -5,7 +5,14 @@ import { claimAchievements, type Earned } from './core/achievements';
 import { AREA_TEXT, areaState, calmArea, tickWorld } from './core/areas';
 import { HERO_BY_ID } from './core/data/heroes';
 import { BUILDING_BY_ID } from './core/data/buildings';
-import { ABILITY_TRIBE, ENEMY_BY_ID, FORT_REBUILD_MS, REGION_BY_ID } from './core/data/world';
+import { ABILITY_TRIBE, ENEMY_BY_ID, FORT_REBUILD_MS, REGION_BY_ID, setWorld } from './core/data/world';
+import { charterDef } from './core/data/charters';
+import { abilityNeed, chooseSpec, hasSpec, specOf, tripMods } from './core/mods';
+import { BARRACKS_XP } from './core/data/specs';
+import * as jobs from './core/jobs';
+import { beaconAt, lightBeacon } from './core/beacons';
+import { enterTrial, trialOf, weekOf } from './core/trial';
+import { habitOf } from './core/data/habits';
 import { addXp, ascend, AWAKEN_COST, awakenBlock } from './core/heroes';
 import { PACKS, PACK_TYPES, type PackType } from './core/data/packs';
 import { openPack, openTribePack, type PackCard, saveCards } from './core/packs';
@@ -25,7 +32,7 @@ import { season, timeOfDay } from './core/time';
 import { Rng, randomSeed } from './core/rng';
 import { buildReport, createSim, runUntil, step, TPS, type Sim, type SimHero } from './core/sim/expedition';
 import * as spellbook from './core/spells';
-import { heroByUid, load, newGame, outingBlock, PARTY_NAMES, PARTY_UNLOCK, partiesUnlocked, partyHeroes, partyOf, save, wipeSave } from './core/state';
+import { activeSlot, addAnnal, annalOf, guildName, heroByUid, load, newGame, outingBlock, PARTY_NAMES, PARTY_UNLOCK, partiesUnlocked, partyHeroes, partyOf, pendingLegacy, save, setActiveSlot, setPendingLegacy, takeLegacy, travellers, wipeSave } from './core/state';
 import * as town from './core/town';
 import { newUnlocks, unlocked } from './core/unlocks';
 import { gainHold } from './core/hold';
@@ -54,10 +61,12 @@ export class Game {
   private saveTimer = 0;
   private slowTimer = 0;
 
+  /** No guild in this slot yet: the founding screen comes first, and nothing is saved until it is done. */
+  needsFounding = false;
+
   constructor() {
-    this.state = load() ?? newGame();
-    this.restoreExpeditions();
-    this.tickTown();
+    this.state = newGame();
+    this.boot();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
     // Keep simulating when the tab is hidden (requestAnimationFrame pauses there).
@@ -67,7 +76,71 @@ export class Game {
         this.tickTown();
       }
     }, 1000);
-    window.addEventListener('beforeunload', () => save(this.state));
+    window.addEventListener('beforeunload', () => this.persist());
+  }
+
+  /** Opens the guild in the slot being played (or asks for one to be founded) and puts its world in place. */
+  private boot() {
+    const saved = load();
+    this.needsFounding = !saved;
+    this.state = saved ?? newGame();
+    setWorld(this.state.worldSeed ?? 0);
+    this.sims.clear();
+    this.watching = null;
+    this.toasts = [];
+    if (saved) {
+      this.restoreExpeditions();
+      this.tickTown();
+    }
+  }
+
+  /** Founds the guild in the slot being played: a charter, a name, and a world of its own (or the classic map). */
+  found(opts: { charter: string; name: string; classicWorld?: boolean }) {
+    const s = newGame(this.now(), { charter: opts.charter, name: opts.name.trim() || undefined });
+    s.worldSeed = opts.classicWorld ? 0 : randomSeed() || 1;
+    setWorld(s.worldSeed);
+    this.state = s;
+    // Whatever the last retired guild left is waiting in the hall.
+    const left = pendingLegacy();
+    if (left) {
+      takeLegacy(s, left, (id) => town.addItem(s, id));
+      setPendingLegacy(null);
+      this.toasts.push(left.kind === 'item'
+        ? `From ${left.from}: ${ITEM_BY_ID[left.id]?.name ?? 'an heirloom'} is in your stores.`
+        : `From ${left.from}: a young ${HERO_BY_ID[left.id]?.name ?? 'hero'} of the old hero's line has joined.`);
+    }
+    this.needsFounding = false;
+    this.sims.clear();
+    this.commit();
+  }
+
+  /** Plays another slot's guild (an empty slot asks for a new guild to be founded). */
+  switchSlot(slot: number) {
+    this.persist();
+    setActiveSlot(slot);
+    this.boot();
+    this.emit();
+  }
+
+  /**
+   * Retires the guild being played: a line in the annals, perhaps one thing left for the next guild founded
+   * (an item from its stores, or one hero whose line carries on), and its slot is empty again.
+   */
+  retire(left?: { kind: 'item' | 'hero'; id: string }) {
+    const s = this.state;
+    const what = left ? (left.kind === 'item' ? ITEM_BY_ID[left.id]?.name : HERO_BY_ID[left.id]?.name) : undefined;
+    addAnnal(annalOf(s, this.now(), what));
+    if (left) setPendingLegacy({ ...left, from: guildName(s) });
+    wipeSave();
+    this.boot();
+    this.emit();
+  }
+
+  /** Deletes another slot's guild for good (not the one being played: retire that one). */
+  deleteSlot(slot: number) {
+    if (slot === activeSlot()) return;
+    wipeSave(localStorage, slot);
+    this.emit();
   }
 
   onChange(fn: Listener): () => void {
@@ -80,11 +153,12 @@ export class Game {
   }
 
   persist() {
-    save(this.state);
+    if (!this.needsFounding) save(this.state);
   }
 
   private commit() {
-    for (const t of advanceTutorial(this.state)) this.toasts.push(`Guide: ${t} done.`);
+    // (The guide's own panel shows the next step: no note needed for the one just done.)
+    advanceTutorial(this.state);
     const earned = claimAchievements(this.state);
     for (const e of earned) {
       this.earned.push(e);
@@ -96,16 +170,14 @@ export class Game {
     this.emit();
   }
 
-  resetSave() {
-    wipeSave();
-    this.state = newGame();
-    this.sims.clear();
-    this.commit();
-  }
-
   /** The game's clock, which test speed moves forward faster. */
   now(): number {
     return Date.now() + this.timeSkew;
+  }
+
+  /** The guild's own world clock, for day, night and the seasons: a new guild's first day starts at dawn. */
+  clock(): number {
+    return this.now() - (this.state.dawn ?? 0);
   }
   private timeSkew = 0;
 
@@ -119,7 +191,7 @@ export class Game {
   }
 
   private startSim(ex: ActiveExpedition): Sim {
-    const sim = createSim({ regionId: ex.regionId, party: this.simParty(ex.party, ex.rows), orders: ex.orders, seed: ex.seed, captain: ex.captain, spells: ex.spells, siege: ex.siege, area: ex.area, safe: ex.safe, time: ex.time, season: ex.season, site: ex.site, journal: ex.journal, story: ex.story, life: ex.life, areaLevel: ex.areaLevel, deck: ex.deck });
+    const sim = createSim({ regionId: ex.regionId, party: this.simParty(ex.party, ex.rows), orders: ex.orders, seed: ex.seed, captain: ex.captain, spells: ex.spells, siege: ex.siege, area: ex.area, safe: ex.safe, time: ex.time, season: ex.season, site: ex.site, journal: ex.journal, story: ex.story, life: ex.life, areaLevel: ex.areaLevel, deck: ex.deck, mods: ex.mods });
     this.sims.set(ex.id, sim);
     return sim;
   }
@@ -213,17 +285,17 @@ export class Game {
       if (p >= this.partiesUnlocked()) return `${name} is not unlocked yet: raise the Guild Hall to level ${PARTY_UNLOCK[p]}.`;
       if (this.expeditionOf(p)) return `${name} is already out.`;
       if (s.reports.some((r) => r.parties?.includes(p))) return `Read ${name}'s report first.`;
-      const members = partyHeroes(s, p);
-      if (!members.length) return `${name} is empty.`;
+      if (!partyHeroes(s, p).length) return `${name} is empty.`;
+      // Anyone away scouting stays behind: the party leaves without them.
+      const members = travellers(s, p);
+      if (!members.length) return `Everyone in ${name} is out scouting.`;
       heroes.push(...members);
     }
-    // Parties and scouts share the guild's outings.
+    // Only so many parties on the road at once.
     const full = outingBlock(s, parties.length);
     if (full) return full;
     // New land has to be mapped by a scout first.
     if (region && !s.explored.includes(region.id)) return `Nobody has mapped ${region.name} yet: send a scout first.`;
-    const scouting = heroes.filter((h) => s.scouting.some((m) => m.uid === h.uid));
-    if (scouting.length) return `${HERO_BY_ID[scouting[0].defId].name} is out scouting. Wait, or swap them out.`;
     const hurt = heroes.filter((h) => town.isWounded(h, this.now()));
     if (hurt.length) {
       const names = hurt.map((h) => `${HERO_BY_ID[h.defId].name} (${fmtWound(h.woundedUntil! - this.now())})`);
@@ -232,7 +304,8 @@ export class Game {
     if (region?.requires) {
       const need = ABILITY_TRIBE[region.requires];
       const have = heroes.filter((h) => HERO_BY_ID[h.defId].tribe === need.tribe).length;
-      if (have < 3) return `Only a party with 3 or more ${need.name} can ${need.verb} (you have ${have}).`;
+      const n = abilityNeed(s, need.tribe);
+      if (have < n) return n > 1 ? `Only a party with ${n} or more ${need.name} can ${need.verb} (you have ${have}).` : `Only a party with one of the ${need.name} can ${need.verb}.`;
     }
     return null;
   }
@@ -254,22 +327,29 @@ export class Game {
     const site = siteId !== undefined ? s.sites.find((x) => x.id === siteId && x.regionId === regionId) : undefined;
     const party: string[] = [];
     const rows: Row[] = [];
+    const away = new Set(s.scouting.map((m) => m.uid));
     for (const p of parties) {
-      party.push(...s.parties[p].slots.map((u) => u ?? ''));
+      // A member who is out scouting leaves an empty place in the line.
+      party.push(...s.parties[p].slots.map((u) => (u && !away.has(u) ? u : '')));
       rows.push(...s.parties[p].rows);
     }
+    // If the Captain is the one scouting, the next in line leads.
+    const cap = s.parties[parties[0]].captain;
+    const leader = cap && !away.has(cap) ? cap : party.find(Boolean) ?? null;
     const ex: ActiveExpedition = {
       id: s.nextUid++, parties: [...parties], regionId, seed: randomSeed(), startedAt: this.now(), party, rows,
-      captain: s.parties[parties[0]].captain, orders, inputs: [], spells: spellbook.loadout(s), siege: this.siegeReady(regionId),
+      captain: leader, orders, inputs: [], spells: spellbook.loadout(s), siege: this.siegeReady(regionId),
       area: areaState(s, regionId),
       areaLevel: s.areas[regionId]?.level,
       deck: openDeck(s, regionId),
       life: lifePerks(s, regionId) || undefined,
       // The tutorial's first trip can't be lost.
       safe: !s.tutorial.done && !s.tutorial.flags.gearGiven,
-      // The world clock when they leave: night and the season shape the trip.
-      time: timeOfDay(this.now()),
-      season: season(this.now()),
+      // What the charter, the buildings' specialisations and the heroes posted in town give this party.
+      mods: tripMods(s, this.now()),
+      // The world clock when they leave: night and the season shape the trip. (The Night Court always marches by moonlight.)
+      time: charterDef(s.charter).mods.alwaysNight ? 'night' : timeOfDay(this.clock()),
+      season: season(this.clock()),
       // The road, shortened by the Stables.
       travelSec: town.travelSec(s, REGION_BY_ID[regionId]),
       site: site && !this.siegeReady(regionId) ? { id: site.id, kind: site.kind, name: site.name } : undefined,
@@ -336,6 +416,8 @@ export class Game {
         step(sim, ex.inputs);
         steps++;
       }
+      // The guide's "Lend a hand" step is over once the campfire is settled, whoever decided.
+      if (ex.safe && !this.state.tutorial.done && !this.state.tutorial.flags.glint && sim.finds.some((f) => f.disc && f.decided != null)) this.tutorialFlag('glint');
       // Effects are only drawn while someone watches; don't let them pile up otherwise.
       if (sim.events.length > 300) sim.events.splice(0, sim.events.length - 300);
       if (this.homeAgain(ex, sim)) this.completeExpedition(ex.id);
@@ -353,7 +435,7 @@ export class Game {
       this.state.tutorial.flags.gearGiven = true;
       report.items = [...report.items, ...STARTER_GEAR];
       report.materials = { ...report.materials, wood: (report.materials.wood ?? 0) + 20, hides: (report.materials.hides ?? 0) + 6 };
-      report.chronicle = [...report.chronicle, 'In an abandoned cart by the road: an Iron Sword, an Iron Shield, a Padded Jerkin and a Copper Ring.'];
+      report.chronicle = [...report.chronicle, 'In an abandoned cart by the road: an Iron Sword, still sharp.'];
     }
     // The far rings pay for the long road: extra pack pieces.
     const ring = REGION_BY_ID[ex.regionId].ring;
@@ -383,6 +465,9 @@ export class Game {
     for (const itemId of r.items) town.addItem(s, itemId);
     // The guild's hold on the area grows; once it is secured, scouts can map the land beyond.
     if (gainHold(s, r)) this.toasts.push(`${REGION_BY_ID[r.regionId].name} is secured: scouts can now map the land beyond it.`);
+    // A beacon of the far Marches, lit: that whole side of the map opens to the scouts.
+    const lit = lightBeacon(s, r);
+    if (lit) this.toasts.push(`${lit.name} burns again! From here on, scouts can map any land to ${lit.side} that touches land already on the map. The people of Greyford sent a Champion Pack.`);
     // Tribe Embassies: reputation, tribe quests, Legend trials.
     this.toasts.push(...embassy.tribeTrip(s, r));
     // Living areas: every trip home helps the settlement by the trail grow.
@@ -418,6 +503,10 @@ export class Game {
       if (!h) continue;
       levels[uid] = addXp(h, Math.round((hpPct > 0 ? r.xp : r.xp / 2) * xpMult));
       if (hpPct <= 0) h.woundedUntil = this.now() + town.woundDurationMs(s, tier);
+    }
+    // Barracks: everyone who stayed at home hears the tales.
+    if (hasSpec(s, 'barracks')) {
+      for (const h of s.roster) if (!(h.uid in r.heroHpPct) && !this.isAway(h.uid)) addXp(h, Math.round(r.xp * xpMult * BARRACKS_XP));
     }
     s.tripsCompleted += 1;
     // Skull regions: burnt Phoenix Feathers are gone, and the fallen are gone for good.
@@ -511,6 +600,39 @@ export class Game {
     }
     this.toasts.push(...news);
     if (done || news.length) this.commit();
+  }
+
+  /** Enters this week's trial of the Guild Games with these heroes: fought at once, scored, and paid. */
+  enterTrial(uids: string[]) {
+    const out = enterTrial(this.state, trialOf(weekOf(this.now())), uids);
+    if (out) this.commit();
+    return out;
+  }
+
+  /** Posts a hero to a building (or clears the post with null). */
+  assignJob(building: string, uid: string | null): boolean {
+    const ok = jobs.assignJob(this.state, building, uid);
+    if (ok) this.commit();
+    return ok;
+  }
+
+  /** The Guildmaster watched a hero about town: their habit is known from now on. */
+  noticeHero(defId: string) {
+    if (!jobs.notice(this.state, defId)) return;
+    const d = HERO_BY_ID[defId];
+    const where = jobs.haunts(defId).map((b) => BUILDING_BY_ID[b]?.name).filter(Boolean);
+    this.toasts.push(`You noticed ${d.name}: ${habitOf(defId, d.personality).text}${where.length ? ` (At home at the ${where.join(' and the ')}: posted there, ${d.name} would do twice as much.)` : ''}`);
+    this.commit();
+  }
+
+  /** A building takes its path (level 3, one of two, for good). */
+  chooseSpec(building: string, id: string): boolean {
+    const ok = chooseSpec(this.state, building, id);
+    if (ok) {
+      this.toasts.push(`The ${BUILDING_BY_ID[building]?.name ?? building} is now a ${specOf(this.state, building)?.name}.`);
+      this.commit();
+    }
+    return ok;
   }
 
   upgrade(id: string): boolean {
@@ -651,8 +773,9 @@ export class Game {
     const essence = (rank + 1) * h.stars * 3;
     s.essence += essence;
     s.memorial.push({ name: d.name, title: d.title, defId: d.id, rarity: d.rarity, stars: h.stars, level: h.level, regionId, at: this.now() });
-    // Their gear goes back to the storehouse; their place in the party is empty.
+    // Their gear goes back to the storehouse; their place in the party (and their post in town) is empty.
     h.gear = {};
+    jobs.leavePost(s, uid);
     for (const p of s.parties) {
       p.slots = p.slots.map((x) => (x === uid ? null : x));
       if (p.captain === uid) p.captain = p.slots.find(Boolean) ?? null;
@@ -749,6 +872,8 @@ export class Game {
       while (s.scoutLog.length > 12) s.scoutLog.shift();
       this.toasts.push(res.text);
       if (res.opened) this.toasts.push(...scoutedQuest(s, m.regionId, now));
+      const beacon = res.opened ? beaconAt(m.regionId) : null;
+      if (beacon) this.toasts.push(`The scout found ${beacon.name} standing in ${REGION_BY_ID[m.regionId].name}, unlit. Beat every monster group there in one trip to light it.`);
       this.announceSecrets(checkSecrets(s, { kind: 'scout', uid: m.uid, regionId: m.regionId, ok: res.ok }));
     }
     this.commit();
@@ -777,6 +902,8 @@ export class Game {
       }
     }
     p.slots[slot] = uid;
+    // A hero who joins a party gives up their post in town.
+    if (uid) jobs.leavePost(s, uid);
     if (!p.captain || !p.slots.includes(p.captain)) p.captain = p.slots.find(Boolean) ?? null;
     this.state.tutorial.flags.partyEdited = true;
     this.commit();

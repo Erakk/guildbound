@@ -5,6 +5,7 @@
 
 import { neighbours } from './areas';
 import { REGION_BY_ID } from './data/world';
+import { inBeaconLight } from './beacons';
 import type { ExpeditionReport, GameState, RegionDef } from './types';
 
 /** Hold needed to secure an area, by ring. */
@@ -23,9 +24,14 @@ export function secured(s: GameState, regionId: string): boolean {
   return !!r && s.explored.includes(regionId) && holdOf(s, regionId) >= holdNeed(r);
 }
 
-/** Can a scout reach this area: is it next to town, or next to a secured area? */
+/**
+ * Can a scout reach this area: is it next to town, or next to a secured area? Where a lit beacon's light
+ * reaches (core/beacons), land only has to touch land that is already on the map.
+ */
 export function canReach(s: GameState, r: RegionDef): boolean {
-  return r.ring <= 1 || neighbours(r).some((n) => secured(s, n.id));
+  if (r.ring <= 1) return true;
+  const near = neighbours(r);
+  return near.some((n) => secured(s, n.id)) || (inBeaconLight(s, r) && near.some((n) => s.explored.includes(n.id)));
 }
 
 /** Why scouts can't reach an area yet (naming the neighbours that would open it), or null if they can. */

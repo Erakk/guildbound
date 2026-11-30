@@ -56,6 +56,8 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     progress: (s) => s.records.siegesWon, reward: { packs: 1, packType: 'champion' } },
   { id: 'builder', name: 'Master Builder', description: 'Raise the Town Hall to level 3.', goal: 3,
     progress: (s) => s.buildings.townhall ?? 0, reward: { packs: 1 } },
+  { id: 'beacons', name: 'The Six Beacons', description: 'Light all six beacons of the far Marches: one stands at ring 6 in every direction.', goal: 6,
+    progress: (s) => (s.beacons ?? []).length, reward: { packs: 3, packType: 'champion' } },
   // Prestige classes.
   { id: 'beastmaster', name: 'Respect of the Wild', description: 'Defeat 500 beasts on expeditions (wolves, boars, spiders and hounds).', goal: 500,
     progress: (s) => totalKills(s, isBeast), reward: { unlocks: 'beastmaster' } },

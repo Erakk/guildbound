@@ -1419,25 +1419,28 @@ describe('scouting, sites, captains and secret heroes', () => {
     expect(state.sites.filter((x) => x.regionId === 'greenhollow').length).toBe(found.sites.length);
   });
 
-  it('scouts and parties share the guild\'s outings: one at first, two from Guild Hall level 3', async () => {
+  it('a scout does not keep the party at home: it leaves one hero short; one scout out at first, two from Guild Hall level 3', async () => {
     const sc = await import('../src/core/scouting');
-    const { outingBlock, outingsOut } = await import('../src/core/state');
+    const { outingBlock, outingsOut, scoutSlotBlock, scoutsAway, travellers } = await import('../src/core/state');
     const s = newGame(0);
-    // Lyra is a party member; a bench scout shows the rule isn't about who is in the party.
     const lyra = s.roster.find((h) => h.defId === 'lyra')!;
     const ssiv = s.roster.find((h) => h.defId === 'ssiv')!;
     const brackenwood = REGIONS.find((r) => r.id === 'brackenwood')!;
-    expect(outingBlock(s)).toBeNull();
+    expect(scoutSlotBlock(s)).toBeNull();
+    expect(travellers(s, 0)).toHaveLength(5);
     sc.startScouting(s, lyra, 'oldmill', true, 0, 1);
-    expect(outingsOut(s)).toBe(1);
-    // A second scout can't go, and nor can the party.
-    expect(sc.scoutBlock(s, ssiv, brackenwood, true, 0)).toMatch(/No free outing/);
-    expect(outingBlock(s)).toMatch(/one outing at a time.*Lyra is scouting Old Mill Road/);
-    // With the Guild Hall at level 3 there is room for both, but not for a siege of two parties.
-    s.buildings.guildhall = 3;
+    // The scout isn't an outing: the party can still leave, without her.
+    expect(outingsOut(s)).toBe(0);
     expect(outingBlock(s)).toBeNull();
-    expect(outingBlock(s, 2)).toMatch(/2 outings at a time/);
+    expect(travellers(s, 0).map((h) => h.defId)).toEqual(['brannoc', 'ssiv', 'elowen', 'mirela']);
+    expect(scoutsAway(s, 0).map((h) => h.defId)).toEqual(['lyra']);
+    // A second scout can't go yet.
+    expect(sc.scoutBlock(s, ssiv, brackenwood, true, 0)).toMatch(/one scout in the field.*Lyra is scouting Old Mill Road/);
+    // With the Guild Hall at level 3 there is room for a second scout and a second party, but not a third.
+    s.buildings.guildhall = 3;
     expect(sc.scoutBlock(s, ssiv, brackenwood, true, 0)).toBeNull();
+    expect(outingBlock(s, 2)).toBeNull();
+    expect(outingBlock(s, 3)).toMatch(/2 parties on the road/);
   });
 
   it('a weak scout gets chased off and comes back wounded', async () => {
@@ -1634,14 +1637,13 @@ describe('opening up a little at a time', () => {
     expect(['spells', 'deeds', 'clock', 'contracts', 'focus', 'stance', 'tribes', 'parties'].some((f) => unlocked(s, f as never))).toBe(false);
     expect(['weaponsmith', 'armorer', 'market', 'temple', 'magetower', 'stables'].some((b) => plotOpen(s, b))).toBe(false);
     expect(plotOpen(s, 'tavern')).toBe(true);
-    // Trip orders open with the town, not with trips: Focus comes with the Guild Hall at level 2.
+    // Focus opens with the end of the guide, not with trips; the other orders come with their buildings.
     s.tripsCompleted = 1;
     expect(unlocked(s, 'focus')).toBe(false);
-    s.buildings.guildhall = 2;
+    s.tutorial.done = true;
     expect(unlocked(s, 'focus')).toBe(true);
     expect(newUnlocks(s).some((n) => n.includes('choose a focus'))).toBe(true);
     s.tripsCompleted = 4;
-    s.tutorial.done = true;
     expect(plotOpen(s, 'magetower')).toBe(true);
     expect(unlocked(s, 'clock')).toBe(true);
   });

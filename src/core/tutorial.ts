@@ -2,13 +2,14 @@
 // Each step is checked against the game state (plus a few flags the game sets when the player
 // does something), and the reward of one step leads into the next.
 
-import { BUILDING_BY_ID } from './data/buildings';
 import { HERO_BY_ID } from './data/heroes';
 import { partyHeroes } from './state';
 import type { GameState, Material, Rarity } from './types';
 import { MATERIALS } from './types';
 import { REGION_BY_ID, REGIONS } from './data/world';
 import { canReach, holdNeed, holdOf, secured } from './hold';
+import { buildCost } from './town';
+import { beaconAreas, beaconLit, BEACONS } from './beacons';
 
 /** Where each material turns up, for hints. */
 const SOURCE: Record<Material, string> = {
@@ -46,7 +47,7 @@ const equipped = (s: GameState, itemId: string) => s.roster.some((h) => Object.v
 
 export const TUTORIAL: TutorialStep[] = [
   { id: 'cards', screen: 'heroes', title: 'Your first heroes',
-    text: 'Five heroes have answered the guild\'s call, one from each of five tribes. Open the Heroes screen and click a card to read it: rarity, tribe, class, stars, stats and personality.',
+    text: 'Your first heroes have answered the guild\'s call, each from a different tribe. Open the Heroes screen and click a card to read it: rarity, tribe, class, stars, stats and personality.',
     done: (s) => flag(s, 'heroOpened') },
   { id: 'party', screen: 'party', title: 'Form the party',
     text: 'On the Party screen (the War Table in the Guild Hall), drag heroes between slots, set each one to the front or back row, and pick a Captain. The Captain decides at crossroads. Change anything to continue.',
@@ -55,7 +56,7 @@ export const TUTORIAL: TutorialStep[] = [
     text: 'Open the Map (or click the Town Gate) and send the party to Greenhollow, the meadows outside town.',
     done: (s) => s.expeditions.length > 0 || flag(s, 'claimed') },
   { id: 'watch', screen: 'expedition', title: 'Lend a hand',
-    text: 'The party fights on its own, but you can help. Beside the trail is an abandoned campfire: click it and choose what the party does there. If you don\'t, the Captain decides when they get there. This trip can\'t be lost.',
+    text: 'The party fights on its own, but you can help. Beside the trail is an abandoned campfire. When the party gets there they stop and wait for your word: a card opens, and you choose what they do. (On later trips they only wait a few seconds; then the Captain decides.) This trip can\'t be lost.',
     done: (s) => flag(s, 'glint') || s.reports.length > 0 || flag(s, 'claimed') },
   { id: 'report', screen: 'guild', title: 'Back home',
     text: 'When the party is back, read the report in the Guild Hall and collect the rewards.',
@@ -73,7 +74,7 @@ export const TUTORIAL: TutorialStep[] = [
     text: 'Put your new Rare hero in the party. Later, duplicates of a hero become copies: with enough copies, some training, gold and materials from their homeland, a hero gains a star, and every star raises their level cap. At 3 stars they unlock their signature ability.',
     done: (s) => partyHeroes(s, 0).some((h) => RANK[HERO_BY_ID[h.defId].rarity] >= RANK.rare) },
   { id: 'scout', screen: 'map', title: 'Scout new land',
-    text: 'Parties only go where scouts have been. Lyra (a Ranger) and Ssiv (a Rogue) can scout: pick an unscouted area next to Greenhollow on the Map and send one of them. A scout takes up the guild\'s one outing, just like a party, so the party waits at home until the scout is back. Land further out opens up once the guild has a firm hold on the land next to it: every trip there that comes home builds it.',
+    text: 'Parties only go where scouts have been. Lyra (a Ranger) and Ssiv (a Rogue) can scout: pick an unscouted area next to Greenhollow on the Map and send one of them. While a scout is away the party can still leave, but without them: one hero short. Wait for the scout, or go with four. Land further out opens up once the guild has a firm hold on the land next to it: every trip there that comes home builds it.',
     done: (s) => s.scouting.length > 0 || s.explored.length > 1 },
   { id: 'alone', screen: 'map', title: 'On your own',
     text: 'You know the basics. Once the scout is back, send the party out once more, wherever you like, and collect the report when they are back.',
@@ -143,11 +144,20 @@ export function nextGoals(s: GameState): string[] {
   // The Town Hall caps every other building: say what it still needs, and where that comes from.
   const th = lvl('townhall') || 1;
   if (th < 5) {
-    const cost = BUILDING_BY_ID.townhall.cost(th + 1);
+    const cost = buildCost(s, 'townhall', th + 1);
     const short = MATERIALS.filter((m) => (cost[m] ?? 0) > s.materials[m]);
     goals.push(`Raise the Town Hall to level ${th + 1}, so other buildings can grow too.${short.length
       ? ` Still short of ${short.map((m) => `${(cost[m] ?? 0) - s.materials[m]} ${m}`).join(' and ')}: look for ${short.map((m) => SOURCE[m]).join(', and ')}.${lvl('market') ? ' The Market sells them too.' : ' A Market (it needs no stone) sells them too.'}`
       : (cost.gold ?? 0) > s.gold ? ` It needs ${Math.ceil((cost.gold ?? 0) - s.gold)} more gold.` : ' You can afford it now.'}`);
+  }
+  // The far Marches: a beacon to make for, once the guild is past the hand-made lands.
+  if (s.explored.some((id) => (REGION_BY_ID[id]?.ring ?? 0) >= 4)) {
+    const at = beaconAreas();
+    const next = BEACONS.find((b) => !beaconLit(s, b.id) && at[b.id]);
+    if (next) {
+      const where = REGION_BY_ID[at[next.id]];
+      goals.push(`Light ${next.name}: it stands at ring 6 to ${next.side}${s.explored.includes(where.id) ? `, in ${where.name}` : ''}. Beat every monster group there in one trip, and scouts can map that whole side of the Marches without waiting for the guild's hold.`);
+    }
   }
   if (lvl('magetower') < 1 && s.tripsCompleted >= 4) goals.push('Build the Mage Tower to open the spellbook: blessings for gold, materials and XP, and later battle magic.');
   if (th >= 3 && lvl('guildhall') < 3) goals.push('Raise the Guild Hall to level 3 to lead a second party.');

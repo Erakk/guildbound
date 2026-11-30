@@ -11,9 +11,10 @@ import { HERO_BY_ID } from './data/heroes';
 import { ABILITY_TRIBE, ENEMY_BY_ID, recommendedPower, REGION_BY_ID } from './data/world';
 import { def } from './heroes';
 import { reachBlock } from './hold';
-import { outingBlock } from './state';
+import { scoutSlotBlock } from './state';
 import { Rng } from './rng';
 import { heroStrength, isWounded, travelSec, woundDurationMs } from './town';
+import { scoutChanceBonus, townMult } from './mods';
 import type { Biome, GameState, HeroClass, HeroInstance, RegionDef, ScoutMission, Site, SiteKind } from './types';
 
 export const SCOUT_CLASSES: HeroClass[] = ['ranger', 'rogue', 'beastmaster'];
@@ -32,7 +33,7 @@ const SCOUT_SEC = [0, 90, 150, 240, 360, 480, 600, 720, 900, 1080, 1260];
 export function scoutSeconds(state: GameState, h: HeroInstance, region: RegionDef): number {
   const base = SCOUT_SEC[Math.min(SCOUT_SEC.length - 1, region.ring)] + travelSec(state, region);
   // Rangers read the land fastest.
-  return Math.round(base * (def(h).heroClass === 'ranger' ? 0.85 : 1));
+  return Math.round(base * (def(h).heroClass === 'ranger' ? 0.85 : 1) * townMult(state, 'scoutTime'));
 }
 
 /** Chance the scout gets in and out unseen: their power against a fifth of a party's recommendation. */
@@ -45,6 +46,7 @@ export function scoutChance(state: GameState, h: HeroInstance, region: RegionDef
   if (tribe === 'thornkin' && (region.biome === 'forest' || region.biome === 'haunted')) p += 0.1;
   if (tribe === 'moonveil') p += 0.05;
   if (def(h).heroClass === 'rogue') p += 0.05;
+  p += scoutChanceBonus(state);
   return Math.max(0.1, Math.min(0.97, p));
 }
 
@@ -55,8 +57,9 @@ export function scoutBlock(state: GameState, h: HeroInstance, region: RegionDef,
   if (isWounded(h, now)) return `${d.name} is wounded.`;
   if (state.scouting.some((m) => m.uid === h.uid)) return `${d.name} is already out scouting.`;
   if (state.expeditions.some((e) => e.party.includes(h.uid))) return `${d.name} is on an expedition.`;
-  // A scout takes one of the guild's outings, like a party.
-  if (outingBlock(state)) return 'No free outing: wait for the road to clear.';
+  // The guild keeps only so many scouts in the field at once.
+  const full = scoutSlotBlock(state);
+  if (full) return full;
   if (open && state.explored.includes(region.id)) return 'Already on the map.';
   if (open) {
     const far = reachBlock(state, region);

@@ -10,7 +10,7 @@
 // The painted tile art goes on top as scenery only: its own background, edge-to-edge roads and shorelines
 // are stripped (see DECOR_DEFS), and it fades out towards the hex's edge.
 
-import { REGIONS } from '../core/data/world';
+import { onWorldChange, REGIONS } from '../core/data/world';
 import { WORLD_DEFS } from './worldTiles';
 
 export interface TerrainHex { id: string; q: number; r: number; art: string }
@@ -62,6 +62,8 @@ export interface RiverHex {
 }
 
 let RIVERS: Map<string, RiverHex> | null = null;
+// Another guild, another world: the rivers are worked out again.
+onWorldChange(() => { RIVERS = null; });
 export function riverNetwork(): Map<string, RiverHex> {
   if (RIVERS) return RIVERS;
   const all = [...REGIONS.map((r) => ({ id: r.id, q: r.q, r: r.r, art: r.art })), { id: 'greyford', q: 0, r: 0, art: 'town' }];

@@ -16,6 +16,8 @@ import { gearDefs, healCost, heroStrength, isWounded } from '../../core/town';
 import { heroCombat } from '../../core/sim/expedition';
 import { h, setChildren } from '../dom';
 import { unlocked } from '../../core/unlocks';
+import { currentStep } from '../../core/tutorial';
+import { CLASS_EDGE } from '../../core/briefing';
 
 const RANK: Record<Rarity, number> = { legendary: 0, epic: 1, rare: 2, uncommon: 3, common: 4 };
 
@@ -69,7 +71,7 @@ function woundLine(app: App, hero: HeroInstance, render: () => void): HTMLElemen
   const s = app.game.state;
   const left = woundLeft(hero, now);
   const temple = (s.buildings.temple ?? 0) > 0;
-  const cost = healCost(hero, now);
+  const cost = healCost(hero, now, s);
   return h('div.panel.row', { style: { alignItems: 'center', gap: '12px', borderColor: '#d8603a', background: 'rgba(110, 22, 18, 0.35)' } },
     h('div.grow', h('b', { style: { color: '#f0a08a' } }, `✚ Wounded: back on their feet in ${left}.`),
       h('div.dim', { style: { fontSize: '13px' } }, temple ? 'Until then they can\'t go on trips or scout. The Temple can heal them now.' : 'Until then they can\'t go on trips or scout. A Temple in town could heal them sooner.')),
@@ -96,6 +98,15 @@ function combatPanel(app: App, hero: HeroInstance): HTMLElement {
     h('div.combat-tiles', tiles.map(([k, v, tip]) => h('div', { title: tip }, h('span', k), h('b', v)))));
 }
 
+/** What each stat is for, in a few words under the number and a sentence on hover. */
+const STAT_TEXT: Record<'might' | 'finesse' | 'arcana' | 'vigor' | 'resolve', [string, string]> = {
+  might: ['melee damage', 'Might: how hard Warriors, Paladins and Dragonslayers hit, and part of a Rogue\'s blow.'],
+  finesse: ['bows and blades', 'Finesse: damage for Rangers, Rogues and Beastmasters, and part of a Bard\'s.'],
+  arcana: ['spells and heals', 'Arcana: spell damage for Mages, Necromancers and Bards, and how much Clerics and Paladins heal.'],
+  vigor: ['health', 'Vigor: health (7 for every point), and a little armor.'],
+  resolve: ['armor', 'Resolve: armor, taken off every hit.'],
+};
+
 /** The signature ability: its name, whether the hero has the stars for it, and what it does at their rank. */
 function signatureLine(hero: HeroInstance): HTMLElement {
   const d = def(hero);
@@ -119,6 +130,9 @@ export function heroDetail(app: App, hero: HeroInstance, actions?: (close: () =>
   const render = () => {
     const st = stats(hero);
     const atMax = hero.stars >= maxStars(hero);
+    const gs = app.game.state;
+    const seasoned = gs.tripsCompleted >= 1 || gs.tutorial.done;
+    const starsMatter = gs.packsOpened >= 1 || gs.tutorial.done || hero.copies > 0 || hero.stars > 1;
     setChildren(box, h('div.row.hero-top', { style: { gap: '24px', alignItems: 'flex-start' } },
       (() => { const c = heroCard(hero); c.style.setProperty('--card-w', '300px'); return c; })(),
       h('div.col.grow',
@@ -126,26 +140,33 @@ export function heroDetail(app: App, hero: HeroInstance, actions?: (close: () =>
         h('p', { style: { fontStyle: 'italic' } }, `“${d.quote}”`),
         h('div.row', { style: { gap: '10px' } },
           ...(['might', 'finesse', 'arcana', 'vigor', 'resolve'] as const).map((k) =>
-            h('div.panel', { style: { padding: '8px 12px', textAlign: 'center', flex: '1' } }, h('div.dim', { style: { fontSize: '12px' } }, k.toUpperCase()), h('b', { style: { fontSize: '20px' } }, st[k])))),
+            h('div.panel', { title: STAT_TEXT[k][1], style: { padding: '8px 12px', textAlign: 'center', flex: '1' } },
+              h('div.dim', { style: { fontSize: '12px' } }, k.toUpperCase()), h('b', { style: { fontSize: '20px' } }, st[k]),
+              h('div.dim', { style: { fontSize: '11px', lineHeight: '1.2' } }, STAT_TEXT[k][0])))),
         h('div',
           h('div.row', { style: { justifyContent: 'space-between', fontSize: '14px' } }, h('span', `Level ${hero.level} / ${levelCap(hero)}`), h('span.dim', hero.level >= levelCap(hero) ? (atMax ? 'Level cap: awaken to raise it' : 'Level cap: ascend to raise it') : `${hero.xp} / ${xpToNext(hero.level)} XP`)),
           h('div.bar', h('i', { style: { width: `${hero.level >= levelCap(hero) ? 100 : (hero.xp / xpToNext(hero.level)) * 100}%` } }))),
         woundLine(app, hero, render),
-        combatPanel(app, hero),
-        h('div', h('b', `${CLASS_NAMES[d.heroClass]}: `), h('span.muted', CLASS_TEXT[d.heroClass])),
+        // A brand-new guild reads the card first; the fight numbers come with the first trip home.
+        seasoned ? combatPanel(app, hero) : null,
+        h('div', h('b', `${CLASS_NAMES[d.heroClass]}: `), h('span.muted', CLASS_TEXT[d.heroClass]),
+          CLASS_EDGE[d.heroClass] ? h('span.muted', ` ${CLASS_EDGE[d.heroClass]!.text}`) : null),
         h('div', h('b', 'Trait: '), h('span.muted', d.trait)),
         h('div', h('b', 'As Captain: '), h('span', { style: { color: ({ great: '#6fcb6a', good: '#a8d878', mixed: '#e0b04a', poor: '#e07a6a', plain: '#c8b8a0' })[captainStyle(d.id).grade] } }, captainText(d.id)),
           isScout(hero) ? h('span.muted', ' · Can scout new land.') : null),
         h('div', h('b', 'Personality: '), h('span', { style: { color: '#f1d27a' } }, d.personality[0].toUpperCase() + d.personality.slice(1).replace('hound', ' hound')), h('span.muted', ' · ' + PERSONALITY_TEXT[d.personality])),
         d.grudge || d.fond ? h('div.muted', d.grudge ? 'Hates ' + d.grudge.toLowerCase() + ': charges them first, hits them harder.' : '', d.grudge && d.fond ? ' ' : '', d.fond ? 'Fond of ' + HERO_BY_ID[d.fond].name + ': fights harder if they fall.' : '') : null,
         signatureLine(hero),
-        ascendPanel(app, hero, render),
+        // (Stars cost copies, and copies come from packs: nothing to show before the first pack.)
+        starsMatter ? ascendPanel(app, hero, render) : null,
         atMax ? awakenPanel(app, hero, render) : null,
       )),
       // The backpack gets the whole width of the window.
       unlocked(app.game.state, 'gear') ? equipmentPanel(app, hero, render) : null,
       h('div.row.wrap', { style: { gap: '8px' } }, ...(actions?.(close) ?? []), h('button.btn.secondary.small', { onclick: close }, 'Close')),
     );
+    // While the guide is on "Gear up", the backpack comes first: it is what the step is about.
+    if (currentStep(gs)?.id === 'equip' && box.children.length >= 3) box.insertBefore(box.children[1], box.children[0]);
   };
   render();
 }

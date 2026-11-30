@@ -6,10 +6,13 @@ import { SECRET_PATHS } from '../../core/data/secrets';
 import { ABILITY_BADGE, ABILITY_TRIBE, ENEMY_BY_ID, recommendedPower, REGION_BY_ID, REGIONS } from '../../core/data/world';
 import type { GameState } from '../../core/types';
 
-import { outingBlock, PARTY_NAMES, partyHeroes } from '../../core/state';
+import { PARTY_NAMES, scoutsAway, scoutSlotBlock, travellers } from '../../core/state';
 import { level as buildingLevel, heroStrength, STABLES_CUT, travelSec } from '../../core/town';
 import { DEEP_RING } from '../../core/data/frontier';
 import { isScout, scoutBlock, scoutChance, scoutSeconds } from '../../core/scouting';
+import { areaBriefing, ROLE_INFO } from '../../core/briefing';
+import { abilityNeed } from '../../core/mods';
+import { beaconAreas, beaconAt, beaconLit } from '../../core/beacons';
 import { canReach, holdNeed, holdOf, reachBlock, secured } from '../../core/hold';
 import { areaStory, storyChapter } from '../../core/storyline';
 import { LIFE_NAME, LIFE_PERK, lifeBase, lifeLevel, tripsHome } from '../../core/life';
@@ -122,6 +125,8 @@ export function mapScreen(app: App): Screen {
     const ys = [0, ...shown.map((r) => HY * r.r)];
     const minX = Math.min(...xs) - 80, maxX = Math.max(...xs) + 80, minY = Math.min(...ys) - 90, maxY = Math.max(...ys) + 90;
     const scoutAt = new Set(s.scouting.map((m) => m.regionId));
+    // The six beacons of the far Marches: area id -> beacon id.
+    const beacons = new Map(Object.entries(beaconAreas()).map(([b, area]) => [area, b] as [string, string]));
     const sitesAt = new Map<string, number>();
     for (const x of s.sites) sitesAt.set(x.regionId, (sitesAt.get(x.regionId) ?? 0) + 1);
     // Animations play once: fog burning off newly explored land, and badges stamped on. (A save that
@@ -175,6 +180,7 @@ export function mapScreen(app: App): Screen {
             : `<use href="#hx" fill="#1B140E" fill-opacity="0.35"/><rect x="-44" y="30" width="88" height="17" rx="8.5" fill="#2a1e14" opacity="0.6"/><text y="42.5" class="nm" style="opacity:0.75">Beyond reach</text>`}
         ${known && !r.siege ? (secured(s, r.id) ? stamp(`secured:${r.id}:${lifeLevel(s, r.id)}`, holdBadge(s, r)) : holdBadge(s, r)) : ''}
         ${r.skull ? `<g transform="translate(-34 -40)"><circle r="11" fill="#1B140E" stroke="#E8E0D0" stroke-width="1.5"/><text y="4" class="tier">☠</text></g>` : ''}
+        ${known && beacons.has(r.id) ? `<g transform="translate(-34 -14)"><circle r="11" fill="${beaconLit(s, beacons.get(r.id)!) ? '#E2B84A' : '#3b2a1c'}" stroke="#F6E9C9" stroke-width="1.5"/><path d="M0 -7C4 -3 5 0 3 4C2 6 -2 6 -3 4C-5 0 -3 -2 0 -7Z" fill="${beaconLit(s, beacons.get(r.id)!) ? '#8E2B23' : '#8a7a62'}"/></g>` : ''}
         ${r.siege ? `<g transform="translate(-34 -40)"><circle r="11" fill="#8E2B23" stroke="#F6E9C9" stroke-width="1.5"/><path d="M-5 -5L5 5M5 -5L-5 5" stroke="#F6E9C9" stroke-width="2.2" stroke-linecap="round"/></g>` : ''}
         ${r.requires ? `<g transform="translate(34 -40)"><circle r="11" fill="${ABILITY_BADGE[r.requires][0]}" stroke="#F6E9C9" stroke-width="1.5"/><text y="4" class="tier">${ABILITY_BADGE[r.requires][1]}</text></g>` : ''}
         ${known && sitesAt.get(r.id) ? stamp(`sites:${r.id}:${sitesAt.get(r.id)}`, `<g transform="translate(36 8)"><circle r="10" fill="#E2B84A" stroke="#2A1E14" stroke-width="1.5"/><text y="4" class="tier" style="fill:#2A1E14">${sitesAt.get(r.id)}</text></g>`) : ''}
@@ -268,7 +274,7 @@ export function mapScreen(app: App): Screen {
 
   /** What leaving now means: night or day, and the season. */
   const conditions = () => {
-    const now = app.game.now();
+    const now = app.game.clock();
     const t = timeOfDay(now);
     const sn = season(now);
     return h('div.col', { style: { gap: '2px', fontSize: '13px', borderTop: '1px solid #4a3626', paddingTop: '8px' } },
@@ -381,7 +387,7 @@ export function mapScreen(app: App): Screen {
         ? 'Parties only go where scouts have been. Rangers, Rogues and Beastmasters scout (and a few curious others). A scout who is spotted comes back wounded, and in skull areas may not come back.'
         : 'A scout can search known land for sites: enemy camps, monster lairs, dungeons, hidden caches and shrines. Parties can then go for them.'),
       out ? h('p', { style: { color: '#9ec3f0' } }, `${def(s.roster.find((x) => x.uid === out.uid)!).name} is on the way: back in ${fmtTime((out.endsAt - now) / 1000)}.`) : null,
-      !out && outingBlock(s) ? h('p', { style: { color: '#e0b04a' } }, outingBlock(s)!) : null,
+      !out && scoutSlotBlock(s) ? h('p', { style: { color: '#e0b04a' } }, scoutSlotBlock(s)!) : null,
       !scouts.length ? h('p', { style: { color: '#e0b04a' } }, 'The guild has no scouts. Recruit a Ranger, Rogue or Beastmaster.') : null,
       ...rows.map(({ hero, block, p }) => h('div.row', { style: { alignItems: 'center', gap: '8px', borderTop: '1px solid #3b2a1c', paddingTop: '6px' } },
         h('div.grow', h('b', def(hero).name), h('div.dim', { style: { fontSize: '12px' } },
@@ -450,7 +456,9 @@ export function mapScreen(app: App): Screen {
     // Both together only for sieges; drop that choice when another region is picked.
     if (who.length > 1 && !selected.siege) who = [freeParty()];
     if (who.some((p) => p >= unlocked)) who = [0];
-    const party = who.flatMap((p) => partyHeroes(s, p));
+    // Whoever is out scouting stays behind: the power shown is for the heroes who would go.
+    const party = who.flatMap((p) => travellers(s, p));
+    const away = who.flatMap((p) => scoutsAway(s, p));
     const partyPower = party.reduce((a, p) => a + heroStrength(s, p), 0);
     const whoName = who.map((p) => PARTY_NAMES[p]).join(' and ');
     const goers = who.length > 1 ? 'both parties' : PARTY_NAMES[who[0]];
@@ -464,6 +472,30 @@ export function mapScreen(app: App): Screen {
     const req = selected.requires ? ABILITY_TRIBE[selected.requires] : null;
     const sites: Site[] = s.sites.filter((x) => x.regionId === selected.id);
     if (target !== null && !sites.some((x) => x.id === target)) target = null;
+    /** One of the six beacons stands here. */
+    const beaconLine = () => {
+      const b = beaconAt(selected.id);
+      if (!b) return null;
+      const lit = beaconLit(s, b.id);
+      return h('p', { style: { color: lit ? '#f1d27a' : '#e0b04a' } }, h('b', `${b.name}${lit ? ' burns here. ' : ' stands here, unlit. '}`),
+        lit ? `Scouts map any land to ${b.side} that touches land already on the map.`
+          : `${b.lore} Beat every monster group here in one trip to light it: scouts will then map that whole side of the Marches (${b.side}) without waiting for the guild's hold.`);
+    };
+    /** What the area is mostly made of, and who in this party has the edge on it. */
+    const briefingBlock = () => {
+      const b = areaBriefing(selected, party);
+      if (!b.threats.length) return null;
+      const line = (ok: boolean, head: string, tail: string) => h('div', { style: { fontSize: '13px' } },
+        h('span', { style: { color: ok ? '#6fcb6a' : '#c8a070', fontWeight: '700' } }, ok ? '✔ ' : '○ '), h('b', head), h('span.muted', tail));
+      return h('div.col', { style: { gap: '3px', borderTop: '1px solid #4a3626', paddingTop: '8px' }, title: 'Every class is at its best against one kind of enemy. See a hero\'s card for theirs.' },
+        h('div.row', { style: { justifyContent: 'space-between', alignItems: 'baseline' } },
+          h('b', { style: { fontSize: '13px', letterSpacing: '0.06em', color: '#c8a070' } }, 'WHAT TO EXPECT'),
+          h('span.dim', { style: { fontSize: '12px' } }, `${whoName} has the edge on ${b.covered} of ${b.threats.length}`)),
+        ...b.threats.map((t) => line(t.answers.length > 0, `${ROLE_INFO[t.role].name} (${Math.round(t.share * 100)}%)`,
+          `: ${ROLE_INFO[t.role].text}. ${t.answers.length ? t.answers.join(', ') + (t.answers.length > 1 ? ' have' : ' has') + ' the edge.' : 'Nobody has the edge: ' + ROLE_INFO[t.role].want + ' would.'}`)),
+        b.big ? line(b.bigAnswers.length > 0, 'Big monsters', `: ${b.bigAnswers.length ? b.bigAnswers.join(', ') + ' hit' + (b.bigAnswers.length > 1 ? '' : 's') + ' them harder.' : 'a Dragonslayer hits them half again as hard.'}`) : null,
+        b.grudges.length ? h('div', { style: { fontSize: '13px', color: '#f1d27a' } }, `${b.grudges.join('; ')}: +25% damage against them.`) : null);
+    };
     /** Who leads, and what that means for the trip. */
     const captainLine = () => {
       const capUid = s.parties[who[0]]?.captain;
@@ -481,10 +513,12 @@ export function mapScreen(app: App): Screen {
           h('h2', known ? selected.name : 'Unscouted land'),
           h('p.muted', known ? selected.description : 'Nobody from the guild has been here yet. Send a scout to map it.'),
           known ? h('p', h('b', 'Seen here: '), families.join(', ')) : null,
+          known ? briefingBlock() : null,
           h('p', h('b', 'Trip length: '), `about ${tripLength(selected, travelSec(s, selected))}`, selected.travelSec
             ? h('span.dim', ` (${Math.round(travelSec(s, selected) / 60)} min on the road each way${buildingLevel(s, 'stables') ? `, ${Math.round(STABLES_CUT[buildingLevel(s, 'stables')] * 100)}% shorter thanks to the Stables` : ''})`) : null),
-          req ? h('p', { style: { color: '#9ec3f0' } }, `Needs 3 or more ${req.name} in the party to ${req.verb}.`) : null,
+          req ? h('p', { style: { color: '#9ec3f0' } }, abilityNeed(s, req.tribe) > 1 ? `Needs ${abilityNeed(s, req.tribe)} or more ${req.name} in the party to ${req.verb}.` : `Needs one of the ${req.name} in the party to ${req.verb} (your charter's doing).`) : null,
           known && !selected.siege && isOpen(s, 'tribes') ? secretLine() : null,
+          known ? beaconLine() : null,
           known ? statePanel() : null,
           known && !selected.siege ? holdLine() : null,
           known ? storyLine() : null,
@@ -519,6 +553,8 @@ export function mapScreen(app: App): Screen {
           h('button.btn', { disabled: !!block, onclick: () => (selected.skull ? confirmSkull(() => send()) : send()) },
             selected.siege && game.siegeReady(selected.id) ? `Lay siege with ${goers}` : target !== null ? `Send ${goers} to the ${SITE_LABEL[sites.find((x) => x.id === target)!.kind]}` : `Send ${goers} to ${selected.name}`),
           block ? h('p', { style: { color: '#e0b04a', fontSize: '14px' } }, block) : null,
+          !block && away.length ? h('p', { style: { color: '#9ec3f0', fontSize: '14px' } },
+            `${away.map((x) => def(x).name).join(' and ')} ${away.length > 1 ? 'are' : 'is'} out scouting: the party would leave without them, ${party.length} strong. Wait for the scout, or go short-handed.`) : null,
           s.expeditions.length ? h('button.btn.secondary.small', { onclick: () => app.go('expedition') }, s.expeditions.length > 1 ? 'Watch the parties' : 'Watch the party') : null,
         ),
         known && !selected.siege && isOpen(s, 'scouting') ? scoutPanel(false) : null,

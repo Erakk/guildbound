@@ -17,6 +17,9 @@ import { HERO_BY_ID } from '../../core/data/heroes';
 import { REGION_BY_ID } from '../../core/data/world';
 import { totalPacksReady } from '../../core/packs';
 import { outingSlots, outingsOut, PARTY_NAMES, partyHeroes } from '../../core/state';
+import { canSpecialise, specOf } from '../../core/mods';
+import { SPEC_LEVEL, specsFor } from '../../core/data/specs';
+import { fits, jobBlock, jobHolder, jobOf, JOBS, jobText, noticed } from '../../core/jobs';
 import { season, timeOfDay } from '../../core/time';
 import { currentStep, stepScreen, TUTORIAL } from '../../core/tutorial';
 import { plotOpen, unlocked } from '../../core/unlocks';
@@ -151,8 +154,8 @@ function townView(app: App): TownView {
   return {
     levels, names, maxLevels, badges, plots,
     construction: s.construction?.id ?? null,
-    night: timeOfDay(now) === 'night',
-    season: season(now),
+    night: timeOfDay(app.game.clock()) === 'night',
+    season: season(app.game.clock()),
     hint: hintPlace(app),
   };
 }
@@ -189,6 +192,10 @@ export function townScreen(app: App): Screen {
         title: el.querySelector('title') as unknown as SVGTitleElement,
       };
       (bands[0] ?? stage.querySelector('svg'))?.appendChild(el);
+      // Watching a hero for a moment is how the Guildmaster learns their habit (core/jobs).
+      let watching = 0;
+      el.addEventListener('mouseenter', () => { watching = window.setTimeout(() => game.noticeHero(x.defId), 900); });
+      el.addEventListener('mouseleave', () => clearTimeout(watching));
       return w;
     });
     moveWalkers(bands);
@@ -299,7 +306,10 @@ export function townScreen(app: App): Screen {
     if (!t) return select(null);
     const uid = t.getAttribute('data-hero');
     const hero = uid ? game.state.roster.find((x) => x.uid === uid) : undefined;
-    if (hero) return heroDetail(app, hero);
+    if (hero) {
+      game.noticeHero(hero.defId);
+      return heroDetail(app, hero);
+    }
     const id = t.getAttribute('data-place')!;
     select(selected === id ? null : id);
   });
@@ -383,7 +393,7 @@ function placePanel(app: App, id: string, close: () => void): HTMLElement {
       const who = s.roster.find((x) => x.uid === m.uid);
       out.push(h('div.tp-row', h('span.grow', h('b', who ? HERO_BY_ID[who.defId].name : 'A scout'), h('span.muted', ` · ${m.open ? 'scouting' : 'searching'} ${REGION_BY_ID[m.regionId].name}`))));
     }
-    parts.push(h('div.section-title', `ON THE ROAD · ${outingsOut(s)} OF ${outingSlots(s)} OUTING${outingSlots(s) > 1 ? 'S' : ''}`), out.length ? h('div.col', { style: { gap: '6px' } }, out) : h('p.dim', 'Nobody is out. The guards are playing dice.'));
+    parts.push(h('div.section-title', `ON THE ROAD · ${outingsOut(s)} OF ${outingSlots(s)} ${outingSlots(s) > 1 ? 'PARTIES' : 'PARTY'}${s.scouting.length ? ` · ${s.scouting.length} SCOUT${s.scouting.length > 1 ? 'S' : ''}` : ''}`), out.length ? h('div.col', { style: { gap: '6px' } }, out) : h('p.dim', 'Nobody is out. The guards are playing dice.'));
     if (s.reports.length) parts.push(h('button.btn', { onclick: () => app.go('guild') }, s.reports.length > 1 ? `${s.reports.length} parties are back: read the reports` : 'A party is back: read the report'));
   }
 
@@ -406,6 +416,41 @@ function placePanel(app: App, id: string, close: () => void): HTMLElement {
     parts.push(h('div.tp-note', h('b', `Greyford is a ${STAGE_NAMES[st].toLowerCase()}. `), st < 5 ? `At Town Hall level ${st + 1} it becomes a ${STAGE_NAMES[st + 1].toLowerCase()}: more houses, ${st + 1 >= 4 ? 'stone walls' : st + 1 >= 2 ? 'a palisade' : 'walls'} and a grander gate. No building can be a higher level than the Town Hall.` : 'Every building in the Marches answers to its Town Hall.'));
   }
 
+  // The post: one hero from the bench, who makes the building work better.
+  if (!isGate && lvl > 0 && JOBS[id] && s.roster.length > 5) {
+    const job = JOBS[id];
+    const holder = jobHolder(s, id);
+    parts.push(h('div.section-title', `THE POST · ${job.post.toUpperCase()}`));
+    if (holder) {
+      const fit = fits(s, holder, id);
+      const away = game.isAway(holder.uid) || town.isWounded(holder, game.now());
+      parts.push(h('div.row', { style: { alignItems: 'center', gap: '10px' } },
+        h('div.grow', h('b', def(holder).name), h('span.muted', ` · ${jobText(job, fit)}${fit ? ' (in their element)' : ''}`),
+          away ? h('div', { style: { fontSize: '13px', color: '#e0b04a' } }, 'Away or wounded: the post counts for nothing until they are back on their feet.') : null),
+        h('button.btn.secondary.small', { onclick: () => postModal(app, id) }, 'Change'),
+        h('button.btn.secondary.small', { onclick: () => game.assignJob(id, null) }, 'Relieve')));
+    } else {
+      parts.push(h('p.muted', { style: { fontSize: '13px' } }, `Nobody is posted here. A hero who isn't in a party can be: ${jobText(job, false)}, or ${job.pct[1]}% if the place is one of their haunts. Watch the heroes about town to learn where each likes to be.`),
+        h('div', h('button.btn.small', { onclick: () => postModal(app, id) }, 'Post a hero')));
+    }
+  }
+
+  // The path the building takes at level 3: one of two, for good.
+  if (!isGate && lvl > 0) {
+    const mine = specOf(s, id);
+    const paths = specsFor(id);
+    if (mine) parts.push(h('div.tp-note', h('b', `${mine.name}. `), mine.text));
+    else if (paths.length && canSpecialise(s, id)) {
+      parts.push(h('div.section-title', 'CHOOSE ITS PATH'),
+        h('p.muted', { style: { fontSize: '13px' } }, 'At level 3 a building takes one of two paths. The choice is for good: this guild will never have the other.'),
+        ...paths.map((p) => h('div.row', { style: { alignItems: 'center', gap: '10px', borderTop: '1px solid #4a3626', paddingTop: '8px' } },
+          h('div.grow', h('b', p.name), h('div.muted', { style: { fontSize: '13px' } }, p.text)),
+          h('button.btn.small', { onclick: () => { if (confirm(`${p.name}, for good? The ${b.name} will never be a ${paths.find((x) => x !== p)?.name}.`)) game.chooseSpec(id, p.id); } }, 'Choose'))));
+    } else if (paths.length && lvl < SPEC_LEVEL && b.maxLevel >= SPEC_LEVEL) {
+      parts.push(h('p.dim', { style: { fontSize: '13px' } }, `At level ${SPEC_LEVEL} it takes one of two paths, for good: ${paths.map((p) => p.name).join(' or ')}.`));
+    }
+  }
+
   // Building and upgrading.
   if (!isGate) {
     const next = lvl + 1;
@@ -420,13 +465,39 @@ function placePanel(app: App, id: string, close: () => void): HTMLElement {
         h('div', h('button.btn.secondary.small', { onclick: () => game.rushConstruction(), title: 'Testing aid: finish now' }, 'Finish now (test)')));
     } else if (next <= b.maxLevel) {
       parts.push(h('p', h('b', lvl ? `Level ${next}: ` : 'Gives: '), b.levels[next]),
-        h('div.tp-cost', costLine(app, b.cost(next)), h('span.dim', `· ${fmtTime(b.time(next))}`)),
+        h('div.tp-cost', costLine(app, town.buildCost(s, id, next)), h('span.dim', `· ${fmtTime(town.buildSeconds(s, id, next, game.now()))}`)),
         h('div.col', { style: { alignItems: 'flex-start', gap: '6px' } },
           h('button.btn', { disabled: !!block, onclick: () => game.upgrade(id) }, lvl ? `Upgrade to level ${next}` : `Build the ${b.name}`),
           block ? h('span.dim', { style: { fontSize: '13px' } }, block === 'townhall' ? `Raise the Town Hall to level ${next} first` : BLOCK_TEXT[block]) : null));
     } else parts.push(h('p.dim', 'Fully upgraded. The finest in the Marches.'));
   }
   return h('div.col', { style: { gap: '12px' } }, parts);
+}
+
+/** Choosing who takes a building's post: heroes who aren't in a party, the ones known to like the place first. */
+function postModal(app: App, building: string) {
+  const game = app.game;
+  const job = JOBS[building];
+  const box = h('div.panel.col', { style: { gap: '10px' } });
+  const close = modal(box);
+  const render = () => {
+    const s = game.state;
+    const rows = s.roster
+      .filter((x) => !jobBlock(s, x, building))
+      .map((x) => ({ x, known: noticed(s, x.defId), fit: fits(s, x, building), at: jobOf(s, x.uid) }))
+      .sort((a, b) => Number(b.known && b.fit) - Number(a.known && a.fit) || Number(a.known) - Number(b.known) || def(a.x).name.localeCompare(def(b.x).name));
+    setChildren(box,
+      h('h2', `${BUILDING_BY_ID[building].name}: ${job.post}`),
+      h('p.muted', `A hero posted here: ${jobText(job, false)}. In their element (a place they haunt anyway): ${job.pct[1]}%. Heroes in a party can't hold a post, and a post counts for nothing while its holder is scouting or wounded.`),
+      rows.length ? h('div.col', { style: { gap: '4px', maxHeight: '360px', overflow: 'auto' } }, rows.map(({ x, known, fit, at }) =>
+        h('div.row', { style: { alignItems: 'center', gap: '10px', borderTop: '1px solid #3b2a1c', paddingTop: '6px' } },
+          h('div.grow', h('b', def(x).name), h('span.dim', ` · ${CLASS_NAMES[def(x).heroClass]}${at && at !== building ? ` · now ${JOBS[at].post.toLowerCase()} at the ${BUILDING_BY_ID[at].name}` : ''}`),
+            h('div', { style: { fontSize: '13px', color: known && fit ? '#f1d27a' : '#a8977a' } },
+              known ? (fit ? `Often seen here: ${jobText(job, true)}` : 'Not one of their haunts') : 'You haven\'t watched them about town yet')),
+          at === building ? h('span.dim', 'posted here') : h('button.btn.small', { onclick: () => { game.assignJob(building, x.uid); close(); } }, 'Post')))) : h('p.dim', 'Every hero is in a party. Posts are for the ones who stay in town.'),
+      h('div', h('button.btn.secondary.small', { onclick: () => close() }, 'Close')));
+  };
+  render();
 }
 
 /** Every building on one page. */
@@ -442,7 +513,8 @@ export function ledgerModal(app: App) {
 }
 
 function progress(c: { id: string; level: number; endsAt: number }, now: number): number {
-  const total = BUILDING_BY_ID[c.id].time(c.level) * 1000;
+  // (The builders may be quicker than the plans say: a charter, a Masons' Lodge, a hero lending a hand.)
+  const total = Math.max(BUILDING_BY_ID[c.id].time(c.level) * 1000, c.endsAt - now, 1);
   return Math.max(0, Math.min(100, 100 - ((c.endsAt - now) / total) * 100));
 }
 
@@ -475,7 +547,7 @@ function buildingCard(app: App, id: string): HTMLElement {
     h('p.muted', { style: { fontSize: '14px' } }, b.description),
     lvl ? h('p', { style: { fontSize: '14px' } }, h('b', 'Now: '), b.levels[lvl]) : null,
     next <= b.maxLevel ? h('p', { style: { fontSize: '14px' } }, h('b', lvl ? 'Next: ' : 'Gives: '), b.levels[next]) : null,
-    next <= b.maxLevel ? h('div', { style: { fontSize: '13px' } }, costLine(app, b.cost(next)), h('span.dim', ` · ${fmtTime(b.time(next))}`)) : null,
+    next <= b.maxLevel ? h('div', { style: { fontSize: '13px' } }, costLine(app, town.buildCost(s, id, next)), h('span.dim', ` · ${fmtTime(town.buildSeconds(s, id, next, game.now()))}`)) : null,
     h('div.row.wrap', { style: { gap: '8px' } },
       next <= b.maxLevel
         ? h('button.btn.small', { disabled: !!block || building, title: block ? BLOCK_TEXT[block] : '', onclick: () => game.upgrade(id) },
@@ -519,7 +591,7 @@ export function shopModal(app: App, shop: 'weaponsmith' | 'armorer') {
         : h('div.forge-job.dim', 'The anvil is free.'),
       h('div', { style: { maxHeight: '56vh', overflow: 'auto' } }, stock.map((d) =>
         itemRow(d, h('div.col', { style: { alignItems: 'flex-end', gap: '4px' } },
-          h('div', { style: { fontSize: '13px' } }, costLine(app, d.cost), h('span.dim', ` · ${fmtTime(town.forgeTime(d) / 1000)}`)),
+          h('div', { style: { fontSize: '13px' } }, costLine(app, d.cost), h('span.dim', ` · ${fmtTime(town.forgeMs(s, d, app.game.now()) / 1000)}`)),
           h('button.btn.small', { disabled: !!job || !town.canAfford(s, d.cost), title: job ? 'The smith is busy with another piece' : '', onclick: () => { app.game.forgeItem(d.id); render(); } }, 'Forge'))))),
       h('div', h('button.btn.secondary.small', { onclick: close }, 'Close')),
     );
@@ -584,7 +656,7 @@ export function templeModal(app: App) {
       hurt.length
         ? hurt.map((x) => h('div.row', { style: { alignItems: 'center', gap: '10px', padding: '6px 0' } },
             h('b.grow', def(x).name), h('span.dim', `${fmtTime((x.woundedUntil! - now) / 1000)} left`),
-            h('button.btn.small', { disabled: s.gold < town.healCost(x, now), onclick: () => { app.game.healNow(x.uid); render(); } }, `Heal now (${town.healCost(x, now)}g)`)))
+            h('button.btn.small', { disabled: s.gold < town.healCost(x, now, s), onclick: () => { app.game.healNow(x.uid); render(); } }, `Heal now (${town.healCost(x, now, s)}g)`)))
         : h('p', 'No one is wounded. The priests are bored.'),
       h('div', h('button.btn.secondary.small', { onclick: close }, 'Close')),
     );

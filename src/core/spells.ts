@@ -5,6 +5,7 @@ import { spellSlots } from './data/buildings';
 import { MAX_STARS } from './data/heroes';
 import { SPELL_BY_ID } from './data/spells';
 import { COPIES_FOR_STAR } from './heroes';
+import { hasSpec } from './mods';
 import type { GameState, LoadoutSpell, OwnedSpell } from './types';
 
 /** Duplicates needed to go from level N to N+1 (same curve as hero stars). Index = current level. */
@@ -66,7 +67,9 @@ export function moveSpell(s: GameState, id: string, by: -1 | 1): void {
 
 /** The spells (and their levels) packed for a trip. */
 export function loadout(s: GameState): LoadoutSpell[] {
-  return s.spellbook.slice(0, slotCount(s)).filter((id) => s.spells[id] && SPELL_BY_ID[id]).map((id) => ({ id, level: s.spells[id].level }));
+  // (A Mage Tower with a Library casts every spell one level above its card.)
+  const up = hasSpec(s, 'library') ? 1 : 0;
+  return s.spellbook.slice(0, slotCount(s)).filter((id) => s.spells[id] && SPELL_BY_ID[id]).map((id) => ({ id, level: s.spells[id].level + up }));
 }
 
 export function ownedSpell(s: GameState, id: string): OwnedSpell | undefined {

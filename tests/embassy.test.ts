@@ -234,14 +234,13 @@ describe('discoveries wait for someone to look', () => {
 });
 
 describe('trip orders open with the town', () => {
-  it('focus with Guild Hall 2, stance with a Weaponsmith, retreat with a Temple, goals with Town Hall 3, waypoints with Stables', async () => {
+  it('focus with the end of the guide, stance with a Weaponsmith, retreat with a Temple, goals with Town Hall 3, waypoints with Stables', async () => {
     const { unlocked, nextOrderUnlock } = await import('../src/core/unlocks');
     const s = newGame(0);
-    s.tutorial.done = true;
     s.tripsCompleted = 10;
     for (const f of ['focus', 'stance', 'retreat', 'goals', 'waypoints'] as const) expect(unlocked(s, f)).toBe(false);
     expect(nextOrderUnlock(s)?.name).toBe('Focus');
-    s.buildings.guildhall = 2;
+    s.tutorial.done = true;
     expect(unlocked(s, 'focus')).toBe(true);
     expect(nextOrderUnlock(s)?.name).toBe('Stance');
     s.buildings.weaponsmith = 1;

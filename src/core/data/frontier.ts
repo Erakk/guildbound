@@ -1,7 +1,8 @@
 // The far Marches: rings 4 to 10, generated. Each direction from Greyford keeps its character
 // (fire to the east, peaks and sky to the north-east, snow and old forest to the north, the sea to
 // the west, marsh and haunted woods to the south-west, barrows and plains to the south), and every
-// area gets a name, monsters and a description from tables. The same map comes out every time.
+// area gets a name, monsters and a description from tables. The same map comes out every time for the
+// same world seed (0 is the classic map; every new guild gets a seed of its own).
 //
 // Further rings are further away: the trip includes a road out and back (travel time) on top of
 // the adventure itself, so a ring 7 trip takes a couple of hours, as the design's scale says.
@@ -66,7 +67,7 @@ const ART: Record<Biome, string[]> = {
 };
 
 /** Who lives where. Stronger kinds show up further out. */
-const MONSTERS: Record<Biome, string[]> = {
+export const MONSTERS: Record<Biome, string[]> = {
   badlands: ['imp', 'magma_hound', 'ash_goblin', 'cultist', 'wyrmling'],
   mountain: ['troll', 'ogre', 'golem', 'goblin_spear', 'storm_wisp'],
   sky: ['storm_wisp', 'golem', 'wisp'],
@@ -121,6 +122,11 @@ function hash(q: number, r: number): number {
   return (((q * 73856093) ^ (r * 19349663)) >>> 0) % 2147483646 + 1;
 }
 
+/** A hex's dice for a world seed (seed 0: the classic map's own dice). */
+export function seeded(h: number, seed: number): number {
+  return seed ? (((h + Math.imul(seed, 0x9e3779b1)) >>> 0) % 2147483646) + 1 : h;
+}
+
 function sectorBiomes(q: number, r: number): Biome[] {
   const x = q + r / 2;
   const y = r * 0.866;
@@ -135,12 +141,12 @@ export function ringHexes(n: number): [number, number][] {
 }
 
 /** Builds the far areas for rings 4-10, skipping hexes that already have a hand-made area. */
-export function generateFrontier(taken: Set<string>, takenNames: Set<string>): FarRow[] {
+export function generateFrontier(taken: Set<string>, takenNames: Set<string>, seed = 0): FarRow[] {
   const rows: FarRow[] = [];
   for (let ring = 4; ring <= OUTER_RING; ring++) {
     for (const [q, r] of ringHexes(ring)) {
       if (taken.has(`${q},${r}`)) continue;
-      const rng = new Rng(hash(q, r));
+      const rng = new Rng(seeded(hash(q, r), seed));
       const biome = rng.pick(sectorBiomes(q, r));
       // Rings 5 and up: one of two tiers (ring 5: 4-5 ... ring 10: 9-10).
       const tier = ring === 4 ? 4 : ring - (rng.chance(0.5) ? 1 : 0);

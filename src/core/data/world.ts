@@ -1,5 +1,6 @@
 import type { Ability, Biome, EnemyDef, EnemyRole, RegionDef, SiegeKind } from '../types';
-import { generateFrontier, TRAVEL_SEC } from './frontier';
+import { generateFrontier, MONSTERS, seeded, TRAVEL_SEC } from './frontier';
+import { Rng } from '../rng';
 
 type ERow = [id: string, name: string, family: string, role: EnemyRole, sprite: string, hp: number, atk: number, def: number, range: number, speed: number, rate: number, gold: number, xp: number, tint?: Record<string, string>];
 
@@ -197,24 +198,83 @@ export function ringOf(q: number, r: number): number {
   return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
 }
 
-const HAND_MADE: RegionDef[] = R.map(([id, name, q, r, biome, art, tier, durationSec, pool, groupSize, groups, description, requires]) => ({
-  id, name, q, r, biome, art, tier, durationSec, travelSec: TRAVEL_SEC[ringOf(q, r)], groupSize, groups, description, requires, siege: SIEGES[id],
-  skull: id in SKULLS || undefined, boss: SKULLS[id],
-  ring: ringOf(q, r),
-  enemyPool: pool.map(([eid, weight]) => ({ id: eid, weight })),
-  goldPerGroup: [10 * tier, 18 * tier],
-}));
+// ---- The world, per guild ----
+//
+// Every guild has a world seed. Seed 0 is the classic map (older saves, and the tests). Any other seed gives
+// a world of its own, built from the same hand-made heart:
+//   - the far Marches (rings 4-10) are rolled again: other lands, names, monsters and lairs;
+//   - most hand-made areas from ring 2 out have a guest: one more kind of monster that has moved in, so the
+//     briefing (and the party that suits the area) differs from guild to guild;
+//   - half the worlds are flipped north to south. East stays east (the fire-lands and Dragonmaw) and west
+//     stays west (the sea), so everything said about who lives next to whom still holds.
+// The first ring is the same everywhere: the guide and a new guild's first hours don't change.
+//
+// REGIONS and REGION_BY_ID are rebuilt in place by setWorld, so everything that reads them sees the new world.
 
-/** The far Marches (rings 4-10): generated around the hand-made areas. Rings 8-10 are the Deep Marches. */
-const FAR: RegionDef[] = generateFrontier(new Set(HAND_MADE.map((r) => `${r.q},${r.r}`)), new Set(HAND_MADE.map((r) => r.name))).map((f) => ({
-  id: f.id, name: f.name, q: f.q, r: f.r, biome: f.biome, art: f.art, tier: f.tier, durationSec: f.durationSec, travelSec: f.travelSec,
-  groupSize: f.size, groups: f.groups, description: f.description, requires: f.requires, skull: f.skull, boss: f.boss,
-  ring: ringOf(f.q, f.r),
-  enemyPool: f.pool.map(([eid, weight]) => ({ id: eid, weight })),
-  goldPerGroup: [10 * f.tier, 18 * f.tier],
-}));
+const lower = (name: string) => (name.endsWith('man') ? name.slice(0, -3) + 'men' : name.endsWith('Wolf') ? name.slice(0, -4) + 'Wolves' : name + 's').toLowerCase();
 
-export const REGIONS: RegionDef[] = [...HAND_MADE, ...FAR];
+function handMade(seed: number): RegionDef[] {
+  return R.map(([id, name, q, r, biome, art, tier, durationSec, pool, groupSize, groups, description, requires], i) => {
+    const region: RegionDef = {
+      id, name, q, r, biome, art, tier, durationSec, travelSec: TRAVEL_SEC[ringOf(q, r)], groupSize, groups, description, requires, siege: SIEGES[id],
+      skull: id in SKULLS || undefined, boss: SKULLS[id],
+      ring: ringOf(q, r),
+      enemyPool: pool.map(([eid, weight]) => ({ id: eid, weight })),
+      goldPerGroup: [10 * tier, 18 * tier],
+    };
+    // A guest: one more kind of monster of this land that the classic map doesn't have here.
+    if (seed && region.ring >= 2 && !region.siege) {
+      const rng = new Rng(seeded(7919 * (i + 1), seed));
+      const fresh = MONSTERS[biome].filter((m) => ENEMY_BY_ID[m] && !pool.some(([eid]) => eid === m));
+      if (fresh.length && rng.chance(0.7)) {
+        const guest = rng.pick(fresh);
+        region.enemyPool.push({ id: guest, weight: 2 });
+        region.description += ` Word is that ${lower(ENEMY_BY_ID[guest].name)} have moved in.`;
+      }
+    }
+    return region;
+  });
+}
+
+/** Flips a hex north to south (east and west stay where they are). */
+function flip(q: number, r: number): [number, number] {
+  return [q + r, -r];
+}
+
+function buildWorld(seed: number): RegionDef[] {
+  const hand = handMade(seed);
+  // The far Marches (rings 4-10): generated around the hand-made areas. Rings 8-10 are the Deep Marches.
+  const far: RegionDef[] = generateFrontier(new Set(hand.map((r) => `${r.q},${r.r}`)), new Set(hand.map((r) => r.name)), seed).map((f) => ({
+    id: f.id, name: f.name, q: f.q, r: f.r, biome: f.biome, art: f.art, tier: f.tier, durationSec: f.durationSec, travelSec: f.travelSec,
+    groupSize: f.size, groups: f.groups, description: f.description, requires: f.requires, skull: f.skull, boss: f.boss,
+    ring: ringOf(f.q, f.r),
+    enemyPool: f.pool.map(([eid, weight]) => ({ id: eid, weight })),
+    goldPerGroup: [10 * f.tier, 18 * f.tier],
+  }));
+  const all = [...hand, ...far];
+  if (worldFlipped(seed)) for (const r of all) [r.q, r.r] = flip(r.q, r.r);
+  return all;
+}
+
+/** Is this world's map flipped north to south? */
+export function worldFlipped(seed: number): boolean {
+  return seed !== 0 && (seed >>> 0) % 2 === 1;
+}
+
+/** Every area of the current world. Rebuilt in place by setWorld. */
+export const REGIONS: RegionDef[] = [];
+let WORLD = 0;
+const WATCHERS: (() => void)[] = [];
+
+/** The seed of the world now in place (0: the classic map). */
+export function worldSeed(): number {
+  return WORLD;
+}
+
+/** Something that keeps its own picture of the world (rivers, shorelines) asks to hear when the world changes. */
+export function onWorldChange(f: () => void) {
+  WATCHERS.push(f);
+}
 
 /**
  * How much stronger monsters are at a danger tier. Linear up to tier 4, then steeper: the far
@@ -239,7 +299,18 @@ export function recommendedPower(tier: number): number {
   return RECOMMENDED[Math.max(1, Math.min(RECOMMENDED.length - 1, tier))];
 }
 
-export const REGION_BY_ID: Record<string, RegionDef> = Object.fromEntries(REGIONS.map((r) => [r.id, r]));
+export const REGION_BY_ID: Record<string, RegionDef> = {};
+
+/** Puts a guild's world in place (0 or nothing: the classic map). Call it when a save is loaded or founded. */
+export function setWorld(seed = 0) {
+  WORLD = seed >>> 0;
+  REGIONS.length = 0;
+  REGIONS.push(...buildWorld(WORLD));
+  for (const k of Object.keys(REGION_BY_ID)) delete REGION_BY_ID[k];
+  for (const r of REGIONS) REGION_BY_ID[r.id] = r;
+  for (const f of WATCHERS) f();
+}
+setWorld(0);
 
 /** Region ids explored at the start of a new game. */
 export const START_EXPLORED = ['greenhollow'];

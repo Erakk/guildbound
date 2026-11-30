@@ -32,15 +32,15 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'guildhall', name: 'Guild Hall', maxLevel: 5, start: 1,
-    description: 'Where the parties train between trips. Every level adds 10% XP from expeditions; level 3 lets the guild lead a second party and run two outings (parties or scouts) at once.',
+    description: 'Where the parties train between trips. Every level adds 10% XP from expeditions; level 3 lets the guild lead a second party and keep a second scout in the field.',
     levels: ['', '+0% XP', '+10% XP', '+20% XP and a second party', '+30% XP', '+40% XP'],
     cost: standard(120, (l) => ({ wood: 15 * l, stone: 10 * l })),
     time: (l) => T[l],
   },
   {
     id: 'tavern', name: 'Tavern', maxLevel: 5, start: 0,
-    description: 'Ale, songs and recruits. Gives a free Recruit Pack on a timer.',
-    levels: ['', 'A Recruit Pack every 4 h', 'A Recruit Pack every 3 h 30 min', 'A Recruit Pack every 3 h', 'A Recruit Pack every 2 h 30 min', 'A Recruit Pack every 2 h'],
+    description: 'Ale, songs and recruits. Gives a free pack on a timer: Novice Packs while the guild is new, Recruit Packs once the Town Hall is raised.',
+    levels: ['', 'A free pack every 4 h (the first after 15 min)', 'A free pack every 3 h 30 min', 'A free pack every 3 h', 'A free pack every 2 h 30 min', 'A free pack every 2 h'],
     cost: standard(80, (l) => ({ wood: 20 * l, hides: 4 * l })),
     // The tutorial's first building goes up quickly.
     time: (l) => (l === 1 ? 10 : T[l]),

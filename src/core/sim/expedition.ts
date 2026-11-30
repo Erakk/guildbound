@@ -25,6 +25,8 @@ import { SPELL_BY_ID, spellPower } from '../data/spells';
 import { ENEMY_BY_ID, REGION_BY_ID, tierScale } from '../data/world';
 import { MARK_MULT, NEAR_RANGE, SIGNATURES, TIDE_BIOMES, TRAITS, TRAIT_DOT_SEC, TRAIT_HOT_SEC, type SignatureDef, type TraitMods } from '../data/traits';
 import { signatureRank, stats } from '../heroes';
+import { CLASS_EDGE } from '../briefing';
+import type { TripMods } from '../mods';
 import { startFight, trySignature } from './signatures';
 import { Rng } from '../rng';
 import { deal, fullDeck, handSize } from '../deck';
@@ -437,6 +439,10 @@ export interface Sim {
   fearless: boolean;
   /** Signatures used on this trip, by hero uid. */
   casts: Record<string, number>;
+  /** Class edges that shelter the whole party while their owner stands (a Cleric against casters, a Bard against archers). */
+  edgeWards: { unit: Unit; roles: EnemyRole[]; mult: number }[];
+  /** What the guild gave this party when it left (core/mods). */
+  mods: TripMods;
 }
 
 export interface SimHero {
@@ -475,6 +481,8 @@ export interface SimParams {
   season?: Season;
   /** A site a scout found here, which the party goes for. */
   site?: { kind: SiteKind; name: string };
+  /** What the guild's charter, specialisations and town jobs give this party (core/mods). */
+  mods?: TripMods;
 }
 
 /** Formation offsets [forward, side] for any mix of front and back rows. */
@@ -690,7 +698,7 @@ export function createSim(params: SimParams): Sim {
     enemiesDefeated: 0, findsCollected: 0, chestCards: 0, shards: 0, legendary: null, materials: {}, items: [], chronicle: [], told: {},
     events: [], inputIndex: 0, inCombat: false, lowestHpPct: 100, roadMult: 1, stealth: false, safe: !!params.safe, pauseUntil: 0, holdBonus: 0, landmarks: [], hazards: [],
     time: params.time ?? 'day', season: params.season ?? 'summer', event: { kind: null, at: 0, happened: false }, stormUntil: 0, rescuers: [], feathers: [],
-    wards: [], guardian: null, spotter: null, chestGold: 1, bigGold: 1, manaMult: 1, fearless: false, casts: {},
+    wards: [], guardian: null, spotter: null, chestGold: 1, bigGold: 1, manaMult: 1, fearless: false, casts: {}, edgeWards: [], mods: params.mods ?? {},
     area: { kind: siege ? 'calm' : params.area ?? 'calm', groups: [], site: null, cleared: false },
   };
 
@@ -771,6 +779,26 @@ export function createSim(params: SimParams): Sim {
   // The Captain: pace, first strikes and an eye for glints.
   sim.roadMult *= sim.cap.road ?? 1;
   if (sim.cap.finds) sim.findInterval = [Math.round(sim.findInterval[0] / sim.cap.finds), Math.round(sim.findInterval[1] / sim.cap.finds)];
+  // The guild's own: its charter, what its buildings specialise in, and who is posted where in town.
+  const gm = sim.mods;
+  for (const u of party) {
+    u.atk *= gm.atk ?? 1;
+    u.heal *= gm.heal ?? 1;
+    if (gm.hp) {
+      u.maxHp *= gm.hp;
+      u.hp = u.maxHp;
+    }
+    if (gm.shield) u.shield = Math.max(u.shield ?? 0, u.maxHp * gm.shield);
+  }
+  sim.goldMult *= gm.gold ?? 1;
+  sim.manaMult *= gm.mana ?? 1;
+  if (gm.mat) for (const [m, k] of Object.entries(gm.mat)) sim.matMult[m as Material] = (sim.matMult[m as Material] ?? 1) * (k ?? 1);
+  if (gm.duration) sim.maxTicks = Math.round(sim.maxTicks * gm.duration);
+  // Class edges that shelter everyone: one per class, however many of that class are along.
+  for (const u of party) {
+    const e = u.heroClass ? CLASS_EDGE[u.heroClass] : undefined;
+    if (e?.kind === 'ward' && !sim.edgeWards.some((w) => w.unit.heroClass === u.heroClass)) sim.edgeWards.push({ unit: u, roles: e.roles, mult: e.mult });
+  }
   // Traits that reach past their owner: the whole party, or the trip itself.
   for (const u of party) {
     const t = u.trait;
@@ -1491,6 +1519,14 @@ function takenMult(sim: Sim, from: Unit | null, to: Unit): number {
   }
   if ((to.guardUntil ?? 0) > sim.tick) m *= to.guardMul ?? 1;
   if ((to.markUntil ?? 0) > sim.tick) m *= MARK_MULT;
+  // Class edges (core/briefing): a Warrior stands up to brutes; a Cleric or Bard shelters the party from
+  // casters or archers while they stand.
+  if (from?.side === 'enemy' && to.side === 'hero') {
+    const role = from.role as EnemyRole;
+    const own = to.heroClass ? CLASS_EDGE[to.heroClass] : undefined;
+    if (own?.kind === 'guard' && own.roles.includes(role)) m *= own.mult;
+    for (const w of sim.edgeWards) if (w.unit.alive && w.roles.includes(role)) m *= w.mult;
+  }
   // Allies whose trait shelters the party, while they are on their feet.
   if (to.side === 'hero' && !to.minion) {
     for (const w of sim.wards) {
@@ -1828,6 +1864,9 @@ export function unitAct(sim: Sim, u: Unit, foes: Unit[], friends: Unit[]) {
   if ((u.rallyUntil ?? 0) > sim.tick) atk *= 1.25;
   if (sim.stormUntil > sim.tick && u.range > 100) atk *= 0.75;
   if (u.heroClass === 'dragonslayer') atk *= target.family === 'Dragonkin' ? 2 : target.big ? 1.5 : 1;
+  // The class's edge (core/briefing): a Mage against swarms, a Rogue against their back line...
+  const edge = u.heroClass && target.side === 'enemy' ? CLASS_EDGE[u.heroClass] : undefined;
+  if (edge?.kind === 'dmg' && edge.roles.includes(target.role as EnemyRole)) atk *= edge.mult;
   // The attacker's trait: a first strike from hiding, a big arm, a sapper's eye for weak stone.
   const tr = u.trait;
   if (tr) {
@@ -2247,13 +2286,20 @@ function finish(sim: Sim) {
   if (sim.orders.focus === 'gather') sim.gold *= 0.7;
   sim.gold = Math.round(sim.gold * sim.goldMult * (sim.region.skull ? SKULL_GOLD : 1) * (1 + sim.guidance / 100));
   if (sim.outcome === 'retreated' && liveHeroes(sim).length === 0) sim.gold = Math.round(sim.gold * 0.5);
-  sim.xp = Math.round(sim.xp * (sim.cap?.xp ?? 1) * (sim.xpBonus ?? 1));
+  sim.xp = Math.round(sim.xp * (sim.cap?.xp ?? 1) * (sim.xpBonus ?? 1) * (sim.mods.xp ?? 1));
   // Small chance of a sealed chest that opens like a pack.
   const chestChance = (sim.orders.focus === 'treasure' ? 0.18 : 0.08) + 0.02 * sim.region.tier;
   // (A won siege's vault already holds one.)
-  if (sim.outcome === 'returned' && sim.siege?.stage !== 'won' && sim.rng.chance(chestChance)) {
-    sim.chestCards = 1;
-    log(sim, 'Among the loot: a sealed chest, still locked. It will open like a card pack.');
+  // (Not on the tutorial's first trip, which comes before packs. Near town it holds a Novice Pack, like every
+  // other find in the first ring: a new guild gets to know its five heroes before it meets twenty.)
+  if (sim.outcome === 'returned' && sim.siege?.stage !== 'won' && !sim.safe && sim.rng.chance(chestChance)) {
+    if (sim.region.ring <= 1) {
+      sim.pieces.novice = (sim.pieces.novice ?? 0) + PACKS.novice.pieces;
+      log(sim, 'Among the loot: a small sealed chest, still locked. It will open like a Novice Pack.');
+    } else {
+      sim.chestCards = 1;
+      log(sim, 'Among the loot: a sealed chest, still locked. It will open like a card pack.');
+    }
   }
   if (sim.siege?.stage === 'won') sim.chestCards = Math.max(1, sim.chestCards);
   legendaryChest(sim);
@@ -2346,7 +2392,7 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
   // Retreat rule.
   const pct = partyHpPct(sim);
   if (pct < sim.lowestHpPct) sim.lowestHpPct = pct;
-  if (sim.phase === 'out' && pct < sim.orders.retreatAtPct + (sim.cap?.retreat ?? 0)) {
+  if (sim.phase === 'out' && pct < sim.orders.retreatAtPct + (sim.cap?.retreat ?? 0) + (sim.mods.retreat ?? 0)) {
     sim.phase = 'home';
     sim.outcome = 'retreated';
     log(sim, 'Too hurt to go on, the party turned back toward town.');
@@ -2407,7 +2453,8 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
       if (sim.phase === 'home' && prev >= f.spurEnd && sim.leaderDist < f.spurEnd) sim.leaderDist = f.at - (f.spurEnd - sim.leaderDist);
     }
     // (A siege's trail ends at the fortress gate: the siege takes over there.)
-    if (sim.phase === 'out' && ((!sim.siege && sim.leaderDist >= total) || sim.tick >= sim.maxTicks * (sim.siege ? 0.8 : sim.delve?.inside ? 0.85 : sim.goal?.kind === 'map' && !sim.goal.done ? 0.72 : 0.62) + (sim.camp?.until !== undefined ? CAMP_SEC * TPS : 0) + (sim.waited ?? 0))) {
+    // (On the tutorial trip the party doesn't turn for home while it stands waiting at its campfire.)
+    if (sim.phase === 'out' && !(sim.safe && sim.tick < sim.pauseUntil) && ((!sim.siege && sim.leaderDist >= total) || sim.tick >= sim.maxTicks * (sim.siege ? 0.8 : sim.delve?.inside ? 0.85 : sim.goal?.kind === 'map' && !sim.goal.done ? 0.72 : 0.62) + (sim.camp?.until !== undefined ? CAMP_SEC * TPS : 0) + (sim.waited ?? 0))) {
       if (sim.siege && sim.siege.stage !== 'won') sim.outcome = 'retreated';
       sim.phase = 'home';
       log(sim, sim.leaderDist >= total ? 'The trail ran out. Time to head home.' : 'The light is fading. The party turned for home.');
@@ -2608,7 +2655,7 @@ export function buildReport(sim: Sim): ExpeditionReport {
   for (const h of heroes(sim)) heroHpPct[h.key] = Math.round((h.alive ? h.hp / h.maxHp : 0) * 100);
   // Every hero knocked out costs a third of the haul: gold, materials, pack pieces and items.
   const knocked = heroes(sim).filter((h) => !h.alive && !h.pet && !h.minion && !h.freed).length;
-  const lost = Math.min(1, knocked * KNOCKOUT_LOSS);
+  const lost = Math.min(1, knocked * (sim.mods.knockoutLoss ?? KNOCKOUT_LOSS));
   const keep = (n: number) => Math.floor(n * (1 - lost) + 1e-9);
   const materials: typeof sim.materials = {};
   for (const [m, n] of Object.entries(sim.materials)) if (keep(n ?? 0) > 0) materials[m as Material] = keep(n ?? 0);
@@ -2953,6 +3000,8 @@ function captainDiscovery(sim: Sim, f: Find) {
 /** What each choice at a discovery does. */
 /** How long the party waits at a discovery for the Guildmaster's word (seconds), and where the one looking stands. */
 export const DECIDE_SEC = 6;
+/** On the tutorial's first trip the party waits much longer: its one discovery is the lesson. */
+export const TUTORIAL_DECIDE_SEC = 45;
 const LOOK_OFFSET = 26;
 
 /**
@@ -2989,7 +3038,7 @@ function lookAt(sim: Sim, fd: Find, party: Unit[]) {
   if (fd.reachedAt === undefined) {
     if (r && Math.hypot(r.x - (fd.x - LOOK_OFFSET), r.y - (fd.y + 6)) < 22) {
       fd.reachedAt = sim.tick;
-      fd.decideBy = sim.tick + DECIDE_SEC * TPS;
+      fd.decideBy = sim.tick + (sim.safe ? TUTORIAL_DECIDE_SEC : DECIDE_SEC) * TPS;
       sim.pauseUntil = Math.max(sim.pauseUntil, fd.decideBy);
     }
     return;
@@ -3006,7 +3055,12 @@ function applyDiscovery(sim: Sim, f: Find, choice: number, by: 'guildmaster' | '
   }
   if (f.decideBy !== undefined && sim.pauseUntil === f.decideBy && f.disc !== 'nightcamp') sim.pauseUntil = sim.tick;
   // The time spent waiting here doesn't count against the trail: the party turns back that much later.
-  if (f.reachedAt !== undefined && f.disc !== 'nightcamp') sim.waited = (sim.waited ?? 0) + Math.max(0, sim.tick - f.reachedAt);
+  if (f.reachedAt !== undefined && f.disc !== 'nightcamp') {
+    const stood = Math.max(0, sim.tick - f.reachedAt);
+    sim.waited = (sim.waited ?? 0) + stood;
+    // The tutorial trip's long wait doesn't shorten the trip: the day is that much longer.
+    if (sim.safe) sim.maxTicks += stood;
+  }
   f.decided = choice;
   f.taken = true;
   f.by = by;

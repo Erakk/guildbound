@@ -13,6 +13,9 @@ import { showReport } from '../report';
 import { unlocked as isOpen, type Feature } from '../../core/unlocks';
 import { packTypesShown } from './packs';
 import { heroDetail } from './heroes';
+import { guildBooks } from './founding';
+import { gamesPanel } from './games';
+import { trialOpen } from '../../core/trial';
 
 export function guildScreen(app: App): Screen {
   const el = h('div.col', { style: { gap: '20px', maxWidth: '1180px' } });
@@ -156,10 +159,11 @@ export function guildScreen(app: App): Screen {
       ...goals(),
       open('scouting') ? scouts() : null,
       open('contracts') ? questBoard() : null,
+      trialOpen(s) ? gamesPanel(app) : null,
       ...[open('troubles') ? troubles() : null].filter((x): x is HTMLElement => !!x),
       ...fallen(),
       h('p.dim', `${s.roster.length} heroes recruited · ${s.tripsCompleted} expeditions · ${s.packsOpened} ${s.packsOpened === 1 ? 'pack' : 'packs'} opened`),
-      h('div', h('button.btn.secondary.small', { onclick: () => { if (confirm('Start over? This deletes your save.')) app.game.resetSave(); } }, 'Start a new game')),
+      guildBooks(app),
     );
   };
 

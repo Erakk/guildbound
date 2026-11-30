@@ -44,6 +44,11 @@ const ART: Record<string, string> = {
     + `<path d="M-10 -42 L10 -40 M-8 -45 L8 -45" stroke="#5A3A22" stroke-width="1.4"/>` + C(-2, -46, 3, '#E2B84A', 1) + C(5, -44, 2.4, '#C9CED4', 1) + `<path d="M14 -52 q4 -4 8 0 q4 -4 8 0" stroke="${OL}" stroke-width="1.8" fill="none"/>`,
 };
 
+// The choices at a place a party came for (data/discoveries SITE_CHOICES): an altar with a candle, and a fire.
+ART.site_shrine = shadow(24) + P('M-20 0 L-16 -12 L16 -12 L20 0Z', '#9C9178') + P('M-22 -12 h44 v-6 h-44Z', '#C9BE9E') + P('M-3 -18 v-12 h6 v12Z', '#F2E6CC', 1.4)
+  + `<circle cx="0" cy="-36" r="12" fill="#FFE29A" opacity="0.3"/>` + P('M0 -30 C-4 -35 -1 -39 0 -44 C2 -39 4 -35 0 -30Z', '#FFB23A', 1.2);
+ART.site_hermit = ART.campfire;
+
 /** A discovery's icon as a complete SVG (80 × 70). */
 export function discoverySvg(id: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="140" viewBox="-40 -60 80 70">${ART[id] ?? ART.campfire}</svg>`;

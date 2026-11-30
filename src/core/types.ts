@@ -283,13 +283,18 @@ export interface ActiveExpedition {
   season?: 'spring' | 'summer' | 'autumn' | 'winter';
   /** Seconds on the road each way, with the Stables' share taken off when the party left. */
   travelSec?: number;
-  /** A site the party went for (found by a scout). */
-  site?: { id: number; kind: SiteKind; name: string };
+  /** A place the party went for (one of the area's places: see data/places). */
+  site?: { id: number; kind: SiteKind; name: string; lore?: string; placeId?: string };
+  /** Places of the area a party could still come across, for the trip to check against how it travels. */
+  leads?: { id: string; name: string; how: 'night' | 'focus' | 'heart'; focus?: Focus }[];
+  /** The guild knows every corner of this area (core/places): a little more gold. */
+  mastered?: boolean;
 }
 
-/** What scouts can find inside a known area. */
-export type SiteKind = 'camp' | 'lair' | 'dungeon' | 'cache' | 'shrine';
-export interface Site { id: number; kind: SiteKind; regionId: string; name: string; foundAt: number }
+/** The kinds of place an area can hold (data/places). */
+export type SiteKind = 'camp' | 'lair' | 'dungeon' | 'cache' | 'shrine' | 'tomb' | 'hermit';
+/** A place the guild has found and not yet dealt with: a party can go for it. (`placeId` names the area's place; older saves have sites without one.) */
+export interface Site { id: number; kind: SiteKind; regionId: string; name: string; foundAt: number; placeId?: string; lore?: string }
 /** A scout on the way: `open` maps new land; otherwise they search known land for sites. */
 export interface ScoutMission { id: number; uid: string; regionId: string; startedAt: number; endsAt: number; seed: number; open: boolean }
 export interface ScoutNews { at: number; regionId: string; ok: boolean; text: string }
@@ -321,6 +326,10 @@ export interface ExpeditionReport {
   discoveries?: string[];
   /** A dead adventurer's note marked a site in this area. */
   note?: boolean;
+  /** Places of the area the party came across on this trip (place ids): they go on the Map. */
+  placesFound?: string[];
+  /** A hermit told the party where another place lies. */
+  hermitMap?: boolean;
   /** Heroes knocked out, and the share of the haul lost carrying them home. */
   knockouts?: { count: number; lostPct: number };
   /** Sealed chests: each one is a whole Recruit Pack. */
@@ -449,8 +458,10 @@ export interface GameState {
   rev?: number;
   /** Scouts out mapping new land or searching known land. */
   scouting: ScoutMission[];
-  /** Places scouts have found inside known areas: camps, lairs, dungeons, caches and shrines. */
+  /** Places the guild has found and can go for: camps, lairs, dungeons, caches, shrines, tombs and hermits. */
   sites: Site[];
+  /** The areas' places, by place id (data/places): when each was found, and when a party dealt with it. */
+  places?: Record<string, { found: number; done?: number }>;
   /** What the scouts reported lately (newest last). */
   scoutLog: ScoutNews[];
   /** Secret heroes found, and progress toward the ones that need doing more than once. */

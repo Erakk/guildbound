@@ -19,6 +19,7 @@ import { openPack, openTribePack, type PackCard, saveCards } from './core/packs'
 import * as embassy from './core/embassy';
 import { abandonQuest, progressQuests, scoutedQuest, tickQuests } from './core/quests';
 import * as scouting from './core/scouting';
+import { adoptOldSites, completePlace, findPlace, mastered, placeOf, tripLeads } from './core/places';
 import { BIOME_LABEL, journalComplete, recordJournal } from './core/journal';
 import { storyChapter } from './core/storyline';
 import * as life from './core/life';
@@ -89,6 +90,7 @@ export class Game {
     this.watching = null;
     this.toasts = [];
     if (saved) {
+      adoptOldSites(this.state);
       this.restoreExpeditions();
       this.tickTown();
     }
@@ -191,7 +193,7 @@ export class Game {
   }
 
   private startSim(ex: ActiveExpedition): Sim {
-    const sim = createSim({ regionId: ex.regionId, party: this.simParty(ex.party, ex.rows), orders: ex.orders, seed: ex.seed, captain: ex.captain, spells: ex.spells, siege: ex.siege, area: ex.area, safe: ex.safe, time: ex.time, season: ex.season, site: ex.site, journal: ex.journal, story: ex.story, life: ex.life, areaLevel: ex.areaLevel, deck: ex.deck, mods: ex.mods });
+    const sim = createSim({ regionId: ex.regionId, party: this.simParty(ex.party, ex.rows), orders: ex.orders, seed: ex.seed, captain: ex.captain, spells: ex.spells, siege: ex.siege, area: ex.area, safe: ex.safe, time: ex.time, season: ex.season, site: ex.site, leads: ex.leads, mastered: ex.mastered, journal: ex.journal, story: ex.story, life: ex.life, areaLevel: ex.areaLevel, deck: ex.deck, mods: ex.mods });
     this.sims.set(ex.id, sim);
     return sim;
   }
@@ -352,7 +354,10 @@ export class Game {
       season: season(this.clock()),
       // The road, shortened by the Stables.
       travelSec: town.travelSec(s, REGION_BY_ID[regionId]),
-      site: site && !this.siegeReady(regionId) ? { id: site.id, kind: site.kind, name: site.name } : undefined,
+      site: site && !this.siegeReady(regionId) ? { id: site.id, kind: site.kind, name: site.name, lore: site.lore, placeId: site.placeId } : undefined,
+      // Places of the area still to be found that a party might come across, and whether the guild knows it all.
+      leads: this.siegeReady(regionId) ? undefined : tripLeads(s, REGION_BY_ID[regionId]),
+      mastered: mastered(s, regionId) || undefined,
       journal: journalComplete(s, REGION_BY_ID[regionId].biome) || undefined,
       story: storyChapter(s, regionId) ?? undefined,
     };
@@ -533,11 +538,26 @@ export class Game {
       s.records.clearedRegions.push(r.regionId);
     }
     if (!s.explored.includes(r.regionId)) s.explored.push(r.regionId);
-    // A site dealt with is gone; one that wasn't is still there for next time.
+    const knewItAll = mastered(s, r.regionId);
+    // Places the party came across on the way: they go on the Map.
+    for (const pid of r.placesFound ?? []) {
+      const p = placeOf(pid);
+      const found = p ? findPlace(s, p, this.now()) : null;
+      if (found) this.toasts.push(`A new place in ${REGION_BY_ID[r.regionId].name}: ${found.name}. It's on the Map now.`);
+    }
+    // A hermit's mark on the guild's map: one more of the area's places.
+    if (r.hermitMap) {
+      const marked = scouting.noteSite(s, r.regionId, s.nextUid * 7919 + 3, this.now());
+      if (marked) this.toasts.push(`The hermit's mark on the map: ${marked.name} in ${REGION_BY_ID[r.regionId].name}. It's on the Map now.`);
+    }
+    // A place dealt with is done for good; one that wasn't is still there for next time.
     if (r.site?.cleared) {
+      const was = s.sites.find((x) => x.id === r.site!.id);
+      if (was?.placeId) completePlace(s, was.placeId, this.now());
       s.sites = s.sites.filter((x) => x.id !== r.site!.id);
       this.toasts.push(`${r.site.name[0].toUpperCase() + r.site.name.slice(1)} in ${REGION_BY_ID[r.regionId].name}: dealt with.`);
     }
+    if (!knewItAll && mastered(s, r.regionId)) this.toasts.push(`${REGION_BY_ID[r.regionId].name}: 100% complete. The guild knows every corner of it now (+10% gold on trips there).`);
     this.announceSecrets(checkSecrets(s, { kind: 'report', report: r }));
     // Trouble cleared: the area calms down (if it is still the same trouble) and shields its neighbours.
     if (r.area?.cleared && areaState(s, r.regionId) === r.area.kind) {

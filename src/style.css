@@ -630,6 +630,12 @@ button.pb-room:hover { border-color: var(--gold); color: #f6e9c9; }
 .pop-lore { font-size: 12px; font-style: italic; color: #c9b898; border-left: 2px solid #8a6a3a; padding-left: 8px; }
 
 /* ---- The guild's hold on an area ---- */
+/* Area completion (Map): the bar, and the rows of its list. */
+.done-bar { height: 9px; border-radius: 5px; background: #2a1e14; border: 1px solid #4a3626; overflow: hidden; }
+.done-fill { height: 100%; background: linear-gradient(#d9b45a, #b98f3a); transition: width 0.4s; }
+.done-fill.full { background: linear-gradient(#f6dc8a, #e2b84a); }
+.done-row { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+.done-mark { flex: 0 0 16px; font-weight: 700; text-align: center; }
 .hold-pips { display: inline-flex; gap: 4px; }
 .hold-pip { width: 10px; height: 10px; transform: rotate(45deg); border: 1.5px solid var(--gold-bright); background: transparent; display: inline-block; }
 .hold-pip.on { background: var(--gold-bright); }

@@ -1,27 +1,30 @@
 // Scouting. Only scouts (Rangers, Rogues, Beastmasters and a few curious souls) can map new land:
 // an area has to be scouted before a party can go there. Scouts can also search land already on
-// the map for sites (an enemy camp, a monster's lair, a dungeon, a hidden cache or a shrine), which
-// parties can then go and deal with.
+// the map for its places (an enemy camp, a dungeon, a hidden cache, a shrine: see data/places), which
+// parties can then go and deal with. A scout only finds the places whose signs a scout can read; some
+// need a scout of a particular kind, and the rest show themselves to parties, not to scouts.
 //
 // A scouting trip is a timed job for one hero, settled by one seeded roll when it ends: no live map.
 // It can go wrong. A scout who is chased off comes back wounded, and in a skull area may not come
 // back at all.
 
 import { HERO_BY_ID } from './data/heroes';
-import { ABILITY_TRIBE, ENEMY_BY_ID, recommendedPower, REGION_BY_ID } from './data/world';
+import { ABILITY_TRIBE, recommendedPower, REGION_BY_ID } from './data/world';
 import { def } from './heroes';
 import { reachBlock } from './hold';
+import { findPlace, scoutable, scoutableByOthers, unfound } from './places';
 import { scoutSlotBlock } from './state';
 import { Rng } from './rng';
 import { heroStrength, isWounded, travelSec, woundDurationMs } from './town';
 import { scoutChanceBonus, townMult } from './mods';
-import type { Biome, GameState, HeroClass, HeroInstance, RegionDef, ScoutMission, Site, SiteKind } from './types';
+import type { GameState, HeroClass, HeroInstance, RegionDef, ScoutMission, Site } from './types';
+
+export { lairBeast, lairBossName } from './data/world';
 
 export const SCOUT_CLASSES: HeroClass[] = ['ranger', 'rogue', 'beastmaster'];
 /** Heroes of other classes who scout anyway. */
 export const SCOUT_HEROES = ['tamsin', 'faelan', 'ixa', 'pip', 'lumen'];
-/** Most sites one area can hold at a time. */
-export const MAX_SITES = 3;
+const CLASS_WORD: Partial<Record<HeroClass, string>> = { rogue: 'Rogue', ranger: 'Ranger', beastmaster: 'Beastmaster' };
 
 export function isScout(h: HeroInstance): boolean {
   return SCOUT_CLASSES.includes(def(h).heroClass) || SCOUT_HEROES.includes(h.defId);
@@ -50,6 +53,19 @@ export function scoutChance(state: GameState, h: HeroInstance, region: RegionDef
   return Math.max(0.1, Math.min(0.97, p));
 }
 
+/** Why a search of this area by this scout would turn up nothing, or null if there is something for them to find. */
+export function searchBlock(state: GameState, h: HeroInstance, region: RegionDef): string | null {
+  if (scoutable(state, region, h).length) return null;
+  const others = scoutableByOthers(state, region, h);
+  if (others.length) {
+    const who = [...new Set(others.map((p) => (p.lead.how === 'scout' && p.lead.cls ? CLASS_WORD[p.lead.cls] ?? p.lead.cls : '')))].filter(Boolean);
+    return `Nothing left here that ${def(h).name} would find: what remains needs a ${who.join(' or a ')} scout.`;
+  }
+  return unfound(state, region).length
+    ? `Scouts have found all they can in ${region.name}. The rest shows itself to parties, not to scouts: see the area's list.`
+    : `Every place in ${region.name} is already on the Map.`;
+}
+
 /** Why this hero can't scout that area now, or null if they can. */
 export function scoutBlock(state: GameState, h: HeroInstance, region: RegionDef, open: boolean, now: number): string | null {
   const d = def(h);
@@ -67,7 +83,10 @@ export function scoutBlock(state: GameState, h: HeroInstance, region: RegionDef,
   }
   if (!open && !state.explored.includes(region.id)) return 'Map it first.';
   if (state.scouting.some((m) => m.regionId === region.id)) return 'A scout is already on the way there.';
-  if (!open && state.sites.filter((x) => x.regionId === region.id).length >= MAX_SITES) return `Every site in ${region.name} is already known: deal with some first.`;
+  if (!open) {
+    const nothing = searchBlock(state, h, region);
+    if (nothing) return nothing;
+  }
   if (region.requires) {
     const need = ABILITY_TRIBE[region.requires];
     if (d.tribe !== need.tribe) return `Only a ${need.name} scout can ${need.verb}.`;
@@ -115,84 +134,27 @@ export function resolveScouting(state: GameState, m: ScoutMission, now: number):
     state.explored.push(region.id);
     res.opened = true;
   }
-  // Searching finds one site for sure (two, sometimes); mapping new land finds one now and then.
-  const room = MAX_SITES - state.sites.filter((x) => x.regionId === region.id).length;
-  const count = Math.min(room, m.open ? (rng.chance(0.3) ? 1 : 0) : 1 + (rng.chance(0.35) ? 1 : 0));
+  // A search finds one of the area's places for sure (two, sometimes), as long as there is one this scout
+  // can find; mapping new land finds one now and then.
+  const can = scoutable(state, region, h);
+  const count = Math.min(can.length, m.open ? (rng.chance(0.3) ? 1 : 0) : 1 + (rng.chance(0.35) ? 1 : 0));
   for (let i = 0; i < count; i++) {
-    // One of each kind per area.
-    const have = new Set(state.sites.filter((x) => x.regionId === region.id).map((x) => x.kind));
-    const kind = pickSite(rng, region, h, have);
-    if (!kind) break;
-    const site: Site = { id: state.nextUid++, kind, regionId: region.id, name: siteName(rng, kind, region), foundAt: now };
-    state.sites.push(site);
-    res.sites.push(site);
+    const site = findPlace(state, can[i], now);
+    if (site) res.sites.push(site);
   }
-  const found = res.sites.length ? ` Found: ${res.sites.map((x) => x.name).join(' and ')}.` : m.open ? '' : ' Nothing worth a trip this time.';
-  res.text = m.open ? `${name} mapped ${region.name}.${found}` : `${name} searched ${region.name}.${found}`;
+  const found = res.sites.length ? ` Found: ${res.sites.map((x) => x.name).join(' and ')}.` : m.open ? '' : ' Nothing new this time.';
+  // Signs this scout could not read: say who could.
+  const others = scoutableByOthers(state, region, h);
+  const tip = !m.open && others.length && others[0].lead.how === 'scout' && others[0].lead.cls
+    ? ` ${name} saw signs of something more, but could not read them: a ${CLASS_WORD[others[0].lead.cls] ?? others[0].lead.cls} might.` : '';
+  res.text = m.open ? `${name} mapped ${region.name}.${found}` : `${name} searched ${region.name}.${found}${tip}`;
   return res;
 }
 
-const DUNGEONY: Biome[] = ['ruins', 'barrow', 'haunted', 'mountain'];
-
-/** A site marked on a dead adventurer's map: added to the area when the report comes in (if there's room). */
+/** A place marked on a dead adventurer's map: one of the area's places not yet found, however it is usually found. */
 export function noteSite(state: GameState, regionId: string, seed: number, now: number): Site | null {
   const region = REGION_BY_ID[regionId];
-  if (!region || state.sites.filter((x) => x.regionId === regionId).length >= MAX_SITES) return null;
-  const rng = new Rng(seed);
-  const have = new Set(state.sites.filter((x) => x.regionId === regionId).map((x) => x.kind));
-  const open = (['camp', 'cache', 'lair', 'dungeon', 'shrine'] as SiteKind[]).filter((k) => !have.has(k));
-  if (!open.length) return null;
-  const kind = rng.weighted(open.map((k) => ({ value: k, weight: k === 'cache' ? 3 : k === 'shrine' ? 1 : 2 })));
-  const site: Site = { id: state.nextUid++, kind, regionId, name: siteName(rng, kind, region), foundAt: now };
-  state.sites.push(site);
-  return site;
-}
-
-function pickSite(rng: Rng, region: RegionDef, h: HeroInstance, have: Set<SiteKind>): SiteKind | null {
-  const cls = def(h).heroClass;
-  const w: Record<SiteKind, number> = { camp: 3, cache: 3, lair: 2, dungeon: 2, shrine: 1 };
-  if (DUNGEONY.includes(region.biome)) w.dungeon += 2;
-  if (['hills', 'mountain', 'snow', 'badlands'].includes(region.biome)) w.lair += 1;
-  if (['plains', 'farm', 'forest'].includes(region.biome)) w.camp += 1;
-  // Scouts find what they know to look for.
-  if (cls === 'ranger') w.lair *= 2;
-  if (cls === 'rogue') { w.cache *= 2; w.dungeon *= 1.5; }
-  if (cls === 'beastmaster') { w.lair *= 1.5; w.camp *= 1.5; }
-  if (cls === 'bard' || cls === 'mage') w.shrine *= 3;
-  const open = (Object.keys(w) as SiteKind[]).filter((k) => !have.has(k));
-  return open.length ? rng.weighted(open.map((k) => ({ value: k, weight: w[k] }))) : null;
-}
-
-const CAMP_NAME: Record<string, string> = {
-  Goblins: 'a goblin war camp', Bandits: 'a bandit hideout', Beasts: 'a beast den', Undead: 'a restless graveyard',
-  'Swamp horrors': 'a lurker nest', 'Trolls and giants': 'a troll camp', 'Spirits and fae': 'a fae ring',
-  'Fire and ash': 'a fire camp', Frost: 'a frost camp', 'Sea and reef': 'a wreckers\' camp', Constructs: 'a rune forge',
-  Dragonkin: 'a drake roost', Cultists: 'a cult camp',
-};
-const DUNGEON_NAME: Partial<Record<Biome, string[]>> = {
-  ruins: ['a forgotten crypt', 'a sunken vault'], barrow: ['an open barrow', 'a king\'s tomb'], haunted: ['a haunted cellar', 'a forgotten crypt'],
-  mountain: ['an old mine', 'a dwarf-hold'], hills: ['an old mine', 'a smugglers\' tunnel'], forest: ['a sunken temple', 'a root cave'],
-  sea: ['a sea cave'], coast: ['a sea cave', 'a smugglers\' tunnel'], badlands: ['a lava tube'], snow: ['an ice cave'], marsh: ['a drowned cellar'],
-};
-
-function siteName(rng: Rng, kind: SiteKind, region: RegionDef): string {
-  const family = (id: string) => ENEMY_BY_ID[id]?.family ?? '';
-  switch (kind) {
-    case 'camp': return CAMP_NAME[family(region.enemyPool[0].id)] ?? 'an enemy camp';
-    case 'lair': return `the lair of ${lairBossName(region)}`;
-    case 'dungeon': return rng.pick(DUNGEON_NAME[region.biome] ?? ['a dungeon']);
-    case 'cache': return rng.pick(['a smugglers\' cache', 'a buried hoard', 'a hidden stash']);
-    case 'shrine': return rng.pick(['a forgotten shrine', 'a wayside shrine', 'a standing stone']);
-  }
-}
-
-/** The toughest monster that lives in an area, which a lair is home to a huge one of. */
-export function lairBeast(region: RegionDef): string {
-  return [...region.enemyPool].sort((a, b) => (ENEMY_BY_ID[b.id]?.hp ?? 0) - (ENEMY_BY_ID[a.id]?.hp ?? 0))[0].id;
-}
-
-/** "a great Bog Troll" */
-export function lairBossName(region: RegionDef): string {
-  const e = ENEMY_BY_ID[lairBeast(region)];
-  return `a great ${e?.name ?? 'beast'}`;
+  if (!region) return null;
+  const left = unfound(state, region);
+  return left.length ? findPlace(state, new Rng(seed).pick(left), now) : null;
 }

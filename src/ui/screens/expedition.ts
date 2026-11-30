@@ -13,6 +13,7 @@ import { fmtTime, h, TOUCH } from '../dom';
 import { roadAhead } from '../../core/sim/encounters';
 import { CROSSROADS_TEXT } from '../../core/data/captains';
 import { heartTitle } from '../../core/data/hearts';
+import { PLACE_TEXT } from '../../core/data/places';
 import { unlocked } from '../../core/unlocks';
 
 export function expeditionScreen(app: App): Screen {
@@ -112,6 +113,14 @@ export function expeditionScreen(app: App): Screen {
   const boonLine = h('div', { style: { fontSize: '13px', color: '#f2d26a', display: 'none' } });
   // Which of the three acts the party is in, and where the trail is going (trips with a heart).
   const actLine = h('div', { style: { fontSize: '13px', color: '#e2b84a' } });
+  // A trip that goes for one of the area's places: which, what it is, and how it stands.
+  const site = game.sim.site;
+  const placeState = h('div', { style: { fontSize: '13px', color: '#e2b84a' } });
+  const placeBox = site ? h('div.col', { style: { gap: '2px', borderTop: '1px solid #4a3626', paddingTop: '6px' } },
+    h('b', { style: { fontSize: '14px' } }, `⚑ Bound for ${site.name}`),
+    site.lore ? h('span.dim', { style: { fontSize: '13px', fontStyle: 'italic' } }, site.lore) : null,
+    h('span', { style: { fontSize: '13px', color: '#c8b8a0' } }, PLACE_TEXT[site.kind]),
+    placeState) : null;
   const tl = h('div.hud.tl.col', { style: { gap: '6px' } },
     h('h3', region.name),
     h('div.dim', { style: { fontSize: '13px' } }, `${who} · ring ${region.ring} · tier ${region.tier} · ${ex.orders.focus} · ${ex.orders.stance}`),
@@ -126,6 +135,7 @@ export function expeditionScreen(app: App): Screen {
     siegeBox,
     game.sim.area.kind !== 'calm' ? areaLine : null,
     boonLine,
+    placeBox,
     roadBox,
   );
   const hpGrid = h('div.hp');
@@ -191,7 +201,11 @@ export function expeditionScreen(app: App): Screen {
     const sim = game.sim;
     const f = sim?.finds.find((x) => x.id === findId);
     if (!sim || !f?.disc || f.decided != null) return;
+    // (The choice at the place a party came for opens when the party stands there.)
+    if (f.disc.startsWith('site_') && f.reachedAt === undefined) return;
     const d = DISCOVERY_BY_ID[f.disc];
+    // (The choice at the place a party came for: its altar, its fire.)
+    const atPlace = f.disc.startsWith('site_') && sim.site ? sim.site : null;
     const party = sim.units.filter((u) => u.side === 'hero' && u.alive && !u.pet && !u.minion);
     const captain = sim.units.find((u) => u.id === sim.captainId);
     const leans = LEANS[captain?.personality ?? 'steady'];
@@ -209,8 +223,9 @@ export function expeditionScreen(app: App): Screen {
     discOpen = findId;
     discCard.style.display = '';
     discCard.replaceChildren(
-      h('div.row', { style: { alignItems: 'baseline' } }, h('div.section-title.grow', { style: { margin: '0' } }, f.disc === 'nightcamp' ? 'AT THE CAMPFIRE' : 'A DISCOVERY'), h('button.tp-close', { onclick: () => { dismissed.add(findId); closeDisc(); }, title: 'Close (the Captain decides in a moment)' }, '×')),
-      h('h3', d.name),
+      h('div.row', { style: { alignItems: 'baseline' } }, h('div.section-title.grow', { style: { margin: '0' } }, atPlace ? 'WHAT THE PARTY CAME FOR' : f.disc === 'nightcamp' ? 'AT THE CAMPFIRE' : 'A DISCOVERY'), h('button.tp-close', { onclick: () => { dismissed.add(findId); closeDisc(); }, title: 'Close (the Captain decides in a moment)' }, '×')),
+      h('h3', atPlace ? atPlace.name[0].toUpperCase() + atPlace.name.slice(1) : d.name),
+      ...(atPlace?.lore ? [h('p', { style: { fontSize: '13.5px', fontStyle: 'italic', color: '#c8b8a0' } }, atPlace.lore)] : []),
       h('p.muted', { style: { fontSize: '13.5px' } }, d.text),
       ...d.options.map((o, i) => {
         const helped = o.helps && party.some((u) => o.helps!.includes(u.heroClass as never));
@@ -218,7 +233,7 @@ export function expeditionScreen(app: App): Screen {
           h('b', o.label), h('span', o.text),
           o.helpText ? h('span', { style: { color: helped ? '#9fe09a' : '#a8977a', fontSize: '12px' } }, `${helped ? '✓ ' : ''}${o.helpText[0].toUpperCase()}${o.helpText.slice(1)}${helped ? '.' : ' (nobody in this party).'}`) : null);
       }),
-      h('button.disc-opt.leave', { onclick: () => choose(-1) }, h('b', 'Leave it'), h('span', 'Walk on by.')),
+      h('button.disc-opt.leave', { onclick: () => choose(-1) }, h('b', 'Leave it'), h('span', atPlace ? 'Leave the place as it is and go home. It stays on the Map.' : 'Walk on by.')),
       h('p.dim', { style: { fontSize: '12px' } }, `If you don't choose in time, ${captain?.name ?? 'the Captain'} decides: ${capPick >= 0 ? `"${d.options[capPick].label}"` : 'walk on by'}.`),
       h('div.bar', { title: 'Until the party gets there' }, discBar));
   };
@@ -264,6 +279,19 @@ export function expeditionScreen(app: App): Screen {
           : hh.decided === 'take' ? `❖ Act 3 of 3 · ${place}`
             : sim.deep?.entered ? `❖ Act 2 of 3 · The deep · bound for ${hh.place}`
               : `❖ Act 1 of 3 · The approach · bound for ${hh.place}`;
+    }
+    if (sim.site) {
+      const st = sim.site;
+      const guards = st.groups.filter((g) => !sim.groups[g]?.cleared).length;
+      placeState.textContent = st.done ? '✔ Dealt with: the party is heading home.'
+        : st.choice === 'left' ? 'Left as it was.'
+          : sim.phase !== 'out' ? 'Not dealt with: it stays on the Map for another day.'
+            : !st.seen ? 'Not yet in sight.'
+              : st.kind === 'shrine' && st.choice === 'vigil' ? `The vigil: ${st.lit ?? 0} of 3 braziers lit.`
+                : st.kind === 'cache' && st.dug ? 'Dug up, and the owners are back.'
+                  : st.kind === 'cache' && st.digUntil !== undefined ? 'Digging…'
+                    : st.kind === 'shrine' || st.kind === 'hermit' ? 'In sight: a choice to make there.'
+                      : guards ? `In sight: ${guards} ${guards === 1 ? 'band' : 'bands'} to beat.` : 'In sight.';
     }
     if (discOpen != null && sim.finds.find((x) => x.id === discOpen)?.decided != null) closeDisc();
     // A discovery: its card opens once a hero is standing beside it; the party waits a few seconds for the

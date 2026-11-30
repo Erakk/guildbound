@@ -52,7 +52,7 @@ export function holdGain(r: ExpeditionReport): { total: number; parts: string[] 
     parts.push('came home +1');
     if (r.groupsTotal > 0 && r.groupsCleared >= r.groupsTotal) parts.push('cleared every group +1');
   }
-  if (r.site?.cleared) parts.push(`dealt with the ${r.site.kind} +1`);
+  if (r.site?.cleared) parts.push(r.site.kind === 'hermit' ? 'sat with the hermit +1' : `dealt with the ${r.site.kind} +1`);
   if (r.area?.cleared) parts.push('calmed the trouble +1');
   if (r.holdBonus) parts.push(`marked for the guild +${r.holdBonus}`);
   const total = parts.reduce((n, p) => n + Number(p.match(/\+(\d)/)?.[1] ?? 0), 0);

@@ -11,6 +11,8 @@ import { PARTY_NAMES, scoutsAway, scoutSlotBlock, travellers } from '../../core/
 import { level as buildingLevel, heroStrength, STABLES_CUT, travelSec } from '../../core/town';
 import { DEEP_RING } from '../../core/data/frontier';
 import { isScout, scoutBlock, scoutChance, scoutSeconds } from '../../core/scouting';
+import { areaCompletion, type PlaceStatus } from '../../core/places';
+import { PLACE_KIND_NAME, PLACE_TEXT } from '../../core/data/places';
 import { areaBriefing, ROLE_INFO } from '../../core/briefing';
 import { abilityNeed } from '../../core/mods';
 import { beaconAreas, beaconAt, beaconLit, beaconWay } from '../../core/beacons';
@@ -31,9 +33,9 @@ import type { App, Screen } from '../app';
 import { modal } from '../app';
 import { fmtTime, h, setChildren } from '../dom';
 import { DECOR_DEFS, terrainSvg, type TerrainHex } from '../../art/worldTerrain';
+import { hexAt, HX, HY } from '../hexgrid';
 
-const HX = 121.24;
-const HY = 105;
+
 const RING_COLOR = ['#F6E9C9', '#E2B84A', '#D49A3E', '#B87A45', '#A0663E', '#8E5A9E', '#6E4AA8', '#4A3A9E', '#9A3A3A', '#7A2630', '#5A1620'];
 const NEIGHBOURS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 
@@ -72,6 +74,63 @@ export function mapScreen(app: App): Screen {
   const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1];
   let zoomAt = 3;
   let view: { x: number; y: number } | null = null;
+
+  // The map as it is drawn right now: its scrolling box, the part of the world it shows, and the areas on
+  // it by tile. (The map is drawn afresh whenever the game changes, so the pointer works from this.)
+  let drawn: { wrap: HTMLElement; minX: number; minY: number; w: number; h: number; at: Map<string, RegionDef> } | null = null;
+  /** The area under a point of the screen. Any spot of its hexagon counts, whatever is painted there. */
+  const regionAt = (clientX: number, clientY: number): RegionDef | null => {
+    const svg = drawn?.wrap.querySelector('svg');
+    if (!drawn || !svg) return null;
+    // Inside the map's box (and not on its scrollbars).
+    const box = drawn.wrap.getBoundingClientRect();
+    const left = box.left + drawn.wrap.clientLeft;
+    const top = box.top + drawn.wrap.clientTop;
+    if (clientX < left || clientX > left + drawn.wrap.clientWidth || clientY < top || clientY > top + drawn.wrap.clientHeight) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const { q, r } = hexAt(drawn.minX + ((clientX - rect.left) / rect.width) * drawn.w, drawn.minY + ((clientY - rect.top) / rect.height) * drawn.h);
+    return drawn.at.get(`${q},${r}`) ?? null;
+  };
+  // A press on the map: let go in the same spot it selects the area under it; dragged (with a mouse) it
+  // pans the map. It is followed from the screen and the window, not from the map's own element, so that
+  // a redraw of the map between pressing and letting go loses neither the click nor the drag.
+  let press: { id: number; x: number; y: number; left: number; top: number; moved: boolean; mouse: boolean } | null = null;
+  const SLIP = { mouse: 6, touch: 12 };
+  el.addEventListener('pointerdown', (ev) => {
+    const e = ev as PointerEvent;
+    if (!drawn || !e.isPrimary || e.button !== 0 || !(e.target as Element).closest?.('.worldmap')) return;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, left: drawn.wrap.scrollLeft, top: drawn.wrap.scrollTop, moved: false, mouse: e.pointerType === 'mouse' };
+  });
+  const onMove = (e: PointerEvent) => {
+    if (!press || e.pointerId !== press.id) return;
+    // (The button came up somewhere the page never heard of it.)
+    if (press.mouse && !(e.buttons & 1)) { press = null; return; }
+    const dx = e.clientX - press.x, dy = e.clientY - press.y;
+    if (!press.moved && Math.hypot(dx, dy) < (press.mouse ? SLIP.mouse : SLIP.touch)) return;
+    press.moved = true;
+    // Touch pans the browser's own way; a mouse drags the map.
+    if (press.mouse && drawn) {
+      drawn.wrap.scrollLeft = press.left - dx;
+      drawn.wrap.scrollTop = press.top - dy;
+    }
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!press || e.pointerId !== press.id) return;
+    const p = press;
+    press = null;
+    if (p.moved || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= (p.mouse ? SLIP.mouse : SLIP.touch)) return;
+    const r = regionAt(e.clientX, e.clientY);
+    if (r && r.id !== selected.id) {
+      selected = r;
+      render();
+    }
+  };
+  // (Cancelled: the browser took the touch over to scroll the page or the map.)
+  const onCancel = (e: PointerEvent) => { if (press && e.pointerId === press.id) press = null; };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
 
   const seg = <T extends string>(options: [T, string][], value: T, set: (v: T) => void) =>
     h('div.seg', options.map(([v, label]) => h(`button${v === value ? '.on' : ''}`, { onclick: () => { set(v); render(); } }, label)));
@@ -130,6 +189,13 @@ export function mapScreen(app: App): Screen {
     const beacons = new Map(Object.entries(beaconAreas()).map(([b, area]) => [area, b] as [string, string]));
     const sitesAt = new Map<string, number>();
     for (const x of s.sites) sitesAt.set(x.regionId, (sitesAt.get(x.regionId) ?? 0) + 1);
+    // How much of each area the guild knows: a per cent under its name (gold, with a star, once it is all done).
+    const doneBar = (r: RegionDef) => {
+      const c = areaCompletion(s, r);
+      if (!c.total || !s.tutorial.done) return '';
+      const full = c.done === c.total;
+      return `<rect x="${full ? -19 : -15}" y="48" width="${full ? 38 : 30}" height="12" rx="6" fill="${full ? '#E2B84A' : '#2a1e14'}" opacity="0.92"/><text y="57" class="tier" style="font-size:9px;fill:${full ? '#2A1E14' : '#E8D9B0'}">${full ? '★ ' : ''}${c.pct}%</text>`;
+    };
     // Animations play once: fog burning off newly explored land, and badges stamped on. (A save that
     // predates them starts with everything already seen.)
     const firstLook = !s.mapSeen;
@@ -168,13 +234,15 @@ export function mapScreen(app: App): Screen {
       const burnT = known ? running(`fog:${r.id}`, freshFog) : null;
       const burning = burnT !== null;
       const state = areaState(s, r.id);
+      // (The second shape is unseen: it makes the whole hexagon answer to the pointer, not only what is painted on it.)
       return `<g class="hex${sel ? ' sel' : ''}" data-id="${r.id}" transform="translate(${x} ${y})" style="cursor:pointer">
         <use href="#${known ? 'd' : 't'}-${known ? r.art : 'fog'}"/>
+        <use href="#hx" fill="#000" fill-opacity="0"/>
         ${known && areaState(s, r.id) === 'corrupted' ? '<use href="#hx" fill="#5E3A8C" fill-opacity="0.28"/>' : ''}
         <use href="#hx" fill="none" stroke="${sel ? '#fff3c4' : known && state !== 'calm' ? STATE_BADGE[state][0] : known ? ring : '#a89878'}" stroke-width="${sel ? 6 : known && state !== 'calm' ? 4 : known ? 1.4 : 3}" stroke-opacity="${sel || (known && state !== 'calm') || !known ? 1 : 0.45}"/>
         ${known && state !== 'calm' ? stamp(`trouble:${r.id}:${state}`, `<g transform="translate(-38 8)"><circle r="11" fill="${STATE_BADGE[state][0]}" stroke="#F6E9C9" stroke-width="1.5"/><text y="4" class="tier">${STATE_BADGE[state][1]}</text></g>`) : ''}
         ${known
-          ? `<rect x="-46" y="30" width="92" height="17" rx="8.5" fill="#2a1e14" opacity="0.9"/><text y="42.5" class="nm">${escape(r.name)}</text>
+          ? `<rect x="-46" y="30" width="92" height="17" rx="8.5" fill="#2a1e14" opacity="0.9"/><text y="42.5" class="nm">${escape(r.name)}</text>${doneBar(r)}
              <circle cy="-48" r="10" fill="#3b2a1c" stroke="${ring}" stroke-width="1.5"/><text y="-44" class="tier">${r.tier}</text>`
           : canReach(s, r)
             ? `<rect x="-40" y="30" width="80" height="17" rx="8.5" fill="#2a1e14" opacity="0.75"/><text y="42.5" class="nm">Unscouted</text>`
@@ -196,6 +264,7 @@ export function mapScreen(app: App): Screen {
       <rect x="-48" y="34" width="96" height="20" rx="10" fill="#8E2B23" stroke="#C9A24A" stroke-width="1.5"/><text y="48" class="nm" style="font-family:Cinzel,serif">GREYFORD</text></g>`;
     const zoom = ZOOMS[zoomAt];
     const wrap = h('div.worldmap');
+    drawn = { wrap, minX, minY, w: maxX - minX, h: maxY - minY, at: new Map(shown.map((r) => [`${r.q},${r.r}`, r] as [string, RegionDef])) };
     wrap.innerHTML = `<svg viewBox="${minX} ${minY} ${maxX - minX} ${maxY - minY}" width="${Math.round((maxX - minX) * zoom)}" height="${Math.round((maxY - minY) * zoom)}" role="img" aria-label="World map of the explored Frontier Marches">
       <defs>${WORLD_DEFS}${DECOR_DEFS}</defs>
       <style>.nm{font-family:'Alegreya Sans',sans-serif;font-weight:700;font-size:11px;fill:#F6E9C9;text-anchor:middle}.tier{font-family:'Alegreya Sans',sans-serif;font-weight:700;font-size:11px;fill:#F6E9C9;text-anchor:middle}.hex{filter:drop-shadow(0 4px 3px rgba(50,30,12,.45))}.hex:hover use:first-child{filter:brightness(1.08)}</style>
@@ -218,36 +287,7 @@ export function mapScreen(app: App): Screen {
     wrap.addEventListener('scroll', () => {
       view = { x: minX + (wrap.scrollLeft + wrap.clientWidth / 2) / zoom, y: minY + (wrap.scrollTop + wrap.clientHeight / 2) / zoom };
     });
-    let drag: { x: number; y: number; left: number; top: number; moved: boolean } | null = null;
-    let dragged = false;
-    wrap.addEventListener('pointerdown', (ev) => {
-      const e = ev as PointerEvent;
-      if (e.pointerType !== 'mouse') return;
-      drag = { x: e.clientX, y: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop, moved: false };
-      dragged = false;
-    });
-    wrap.addEventListener('pointermove', (ev) => {
-      const e = ev as PointerEvent;
-      if (!drag) return;
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-      drag.moved = true;
-      wrap.scrollLeft = drag.left - dx;
-      wrap.scrollTop = drag.top - dy;
-    });
-    const endDrag = () => { if (drag?.moved) dragged = true; drag = null; };
-    wrap.addEventListener('pointerup', endDrag);
-    wrap.addEventListener('pointerleave', endDrag);
-    wrap.addEventListener('pointercancel', endDrag);
-    wrap.addEventListener('click', (e) => {
-      if (dragged) { dragged = false; return; }
-      const g = (e.target as Element).closest('.hex') as SVGGElement | null;
-      const id = g?.dataset.id;
-      if (id && REGION_BY_ID[id]) {
-        selected = REGION_BY_ID[id];
-        render();
-      }
-    });
+    // (Selecting an area and dragging the map: see `press`, above.)
     const zoomBy = (d: number) => { zoomAt = Math.max(0, Math.min(ZOOMS.length - 1, zoomAt + d)); render(); };
     return h('div.worldmap-wrap', wrap,
       h('div.map-zoom',
@@ -383,10 +423,10 @@ export function mapScreen(app: App): Screen {
       .sort((a, b) => Number(!!a.block) - Number(!!b.block) || b.p - a.p)
       .slice(0, 6);
     return h('div.panel.col', { style: { gap: '8px' } },
-      h('div.section-title', { style: { margin: '0' } }, open ? 'SCOUTING: MAP THIS LAND' : 'SCOUTING: SEARCH FOR SITES'),
+      h('div.section-title', { style: { margin: '0' } }, open ? 'SCOUTING: MAP THIS LAND' : 'SCOUTING: SEARCH FOR PLACES'),
       h('p.dim', { style: { fontSize: '13px' } }, open
         ? 'Parties only go where scouts have been. Rangers, Rogues and Beastmasters scout (and a few curious others). A scout who is spotted comes back wounded, and in skull areas may not come back.'
-        : 'A scout can search known land for sites: enemy camps, monster lairs, dungeons, hidden caches and shrines. Parties can then go for them.'),
+        : 'A scout who searches known land finds its places: a camp, a dungeon, a cache, a shrine. Some signs only a Rogue, a Ranger or a Beastmaster can read, and some places show themselves only to parties (see the area\'s list above).'),
       out ? h('p', { style: { color: '#9ec3f0' } }, `${def(s.roster.find((x) => x.uid === out.uid)!).name} is on the way: back in ${fmtTime((out.endsAt - now) / 1000)}.`) : null,
       !out && scoutSlotBlock(s) ? h('p', { style: { color: '#e0b04a' } }, scoutSlotBlock(s)!) : null,
       !scouts.length ? h('p', { style: { color: '#e0b04a' } }, 'The guild has no scouts. Recruit a Ranger, Rogue or Beastmaster.') : null,
@@ -397,13 +437,49 @@ export function mapScreen(app: App): Screen {
     );
   };
 
-  const SITE_ICON: Record<SiteKind, string> = { camp: '⚑', lair: '☗', dungeon: '⛫', cache: '✦', shrine: '✚' };
-  const SITE_TEXT: Record<SiteKind, string> = {
-    camp: 'A big war band guarding its hoard.',
-    lair: 'A great beast with two guards, and its hoard behind it.',
-    dungeon: 'Three rooms of monsters, then a vault.',
-    cache: 'Loot under a light guard.',
-    shrine: 'Heals the party and steadies their blows. No fight.',
+  const SITE_ICON: Record<SiteKind, string> = { camp: '⚑', lair: '☗', dungeon: '⛫', cache: '✦', shrine: '✚', tomb: '✝', hermit: '⌂' };
+  const SITE_TEXT = PLACE_TEXT;
+  const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+
+  /**
+   * How much of the area the guild knows: its larger marks (secured, story, heart) and its places, each
+   * found in its own way. A place not yet found is listed as a rumour that says how it comes to light.
+   */
+  const completionPanel = () => {
+    const s = app.game.state;
+    const c = areaCompletion(s, selected);
+    if (!c.total) return null;
+    const full = c.done === c.total;
+    const mark = (state: 'yes' | 'half' | 'no') => h('span.done-mark', { style: { color: state === 'yes' ? '#6fcb6a' : state === 'half' ? '#e0b04a' : '#8a7a62' } }, state === 'yes' ? '✔' : state === 'half' ? '◐' : '○');
+    const locked = (p: PlaceStatus) => (p.place.lead.how === 'focus' && !isOpen(s, 'focus') ? ' (The guild cannot give such orders yet: they open as the town grows.)'
+      : p.place.lead.how === 'scout' && !isOpen(s, 'scouting') ? ' (Scouting comes a little later.)' : '');
+    const placeRow = (p: PlaceStatus) => {
+      if (!p.found) {
+        return h('div.done-row', mark('no'), h('div.col', { style: { gap: '1px' } },
+          h('span', { style: { color: '#c8b8a0' } }, '? A place nobody has found yet'),
+          h('span.dim', { style: { fontSize: '13px', fontStyle: 'italic' } }, `Rumour: ${p.hint}${locked(p)}`)));
+      }
+      return h('div.done-row', mark(p.done ? 'yes' : 'half'), h('div.col', { style: { gap: '1px' } },
+        h('span', h('b', `${SITE_ICON[p.place.kind]} ${cap(p.place.name)}`), h('span', { style: { color: p.done ? '#6fcb6a' : '#e0b04a', fontSize: '13px' } }, p.done ? '  dealt with' : '  found, not yet dealt with')),
+        h('span.dim', { style: { fontSize: '13px' } }, p.place.lore),
+        p.done ? null : h('span', { style: { fontSize: '13px', color: '#c8b8a0' } }, `${PLACE_TEXT[p.place.kind]} Pick it under "Go for" and send a party.`)));
+    };
+    const found = c.places.filter((p) => p.found).length;
+    const dealt = c.places.filter((p) => p.done).length;
+    return h('div.panel.col', { style: { gap: '8px' } },
+      h('div.row', { style: { alignItems: 'baseline' } },
+        h('div.section-title.grow', { style: { margin: '0' } }, 'AREA COMPLETION'),
+        h('b', { style: { color: full ? '#f1d27a' : '#f6e9c9', fontSize: '18px' } }, `${full ? '★ ' : ''}${c.pct}%`)),
+      h('div.done-bar', h(`div.done-fill${full ? '.full' : ''}`, { style: { width: `${c.pct}%` } })),
+      h('span.dim', { style: { fontSize: '13px' } }, full
+        ? 'The guild knows every corner of this area: +10% gold on every trip here.'
+        : 'Everything there is to do here. Finish the list for +10% gold on every trip to this area.'),
+      ...c.marks.map((m) => h('div.done-row', mark(m.done ? 'yes' : 'no'), h('div.col', { style: { gap: '1px' } },
+        h('span', m.text), m.done ? null : h('span.dim', { style: { fontSize: '13px' } }, m.hint)))),
+      c.places.length ? h('b', { style: { fontSize: '13px', letterSpacing: '0.06em', color: '#c8a070', borderTop: '1px solid #4a3626', paddingTop: '8px' } },
+        `PLACES · ${found} OF ${c.places.length} FOUND · ${dealt} DEALT WITH`) : null,
+      ...c.places.map(placeRow),
+    );
   };
 
   /** Skull regions: say plainly what can happen before anyone goes. */
@@ -515,11 +591,11 @@ export function mapScreen(app: App): Screen {
       h('div.col', { style: { flex: '1 1 520px', minWidth: '0', gap: '10px' } },
         h('div.row', { style: { alignItems: 'baseline' } }, h('h1.grow', 'The Frontier Marches'), h('span.muted', `${s.explored.length} of ${REGIONS.length} areas explored`)),
         mapSvg(),
-        h('p.dim', { style: { fontSize: '13px' } }, 'You see the areas you have explored and the ones next to them. Scouts map new land; parties only go where scouts have been. Gold badges: sites found. Blue eye: a scout on the way. Rings further out take longer and are more dangerous.'
+        h('p.dim', { style: { fontSize: '13px' } }, 'You see the areas you have explored and the ones next to them. Scouts map new land; parties only go where scouts have been. Gold badges: places found and waiting for a party. The per cent under an area\'s name: how much of it is found and done (gold, with a star, at 100%). Blue eye: a scout on the way. Rings further out take longer and are more dangerous.'
           + (Object.values(beaconAreas()).some((id) => s.explored.includes(id)) ? ' A flame: one of the six beacons (gold once it is lit).' : ''))),
       h('div.col', { style: { flex: '0 1 400px', gap: '14px' } },
         h('div.panel.col', { style: { gap: '8px' } },
-          h('div.section-title', { style: { margin: '0' } }, `RING ${selected.ring} · ${known ? 'DANGER TIER ' + selected.tier : 'UNSCOUTED'}`),
+          h('div.section-title', { style: { margin: '0' } }, `RING ${selected.ring} · ${known ? 'DANGER TIER ' + selected.tier : 'UNSCOUTED'}${known && s.tutorial.done && areaCompletion(s, selected).total ? ` · ${areaCompletion(s, selected).pct}% COMPLETE` : ''}`),
           h('h2', known ? selected.name : 'Unscouted land'),
           h('p.muted', known ? selected.description : 'Nobody from the guild has been here yet. Send a scout to map it.'),
           known ? h('p', h('b', 'Seen here: '), families.join(', ')) : null,
@@ -547,7 +623,10 @@ export function mapScreen(app: App): Screen {
               h(`button.btn.secondary.small${target === null ? '.on' : ''}`, { style: { textAlign: 'left' }, onclick: () => { target = null; render(); } }, `${target === null ? '● ' : '○ '}The area itself`),
               ...sites.map((x) => h(`button.btn.secondary.small${target === x.id ? '.on' : ''}`, { style: { textAlign: 'left' }, title: SITE_TEXT[x.kind], onclick: () => { target = x.id; render(); } },
                 `${target === x.id ? '● ' : '○ '}${SITE_ICON[x.kind]} ${x.name[0].toUpperCase() + x.name.slice(1)}`))),
-            h('span.dim', { style: { fontSize: '13px' } }, target !== null ? SITE_TEXT[sites.find((x) => x.id === target)!.kind] + ' It stays until a party deals with it.' : 'Sites are partway along the trail; a trip that goes for one takes a little longer.')) : null,
+            target !== null && sites.find((x) => x.id === target)!.lore ? h('span', { style: { fontSize: '13px', color: '#c8b8a0', fontStyle: 'italic' } }, sites.find((x) => x.id === target)!.lore!) : null,
+            h('span.dim', { style: { fontSize: '13px' } }, target !== null
+              ? `${SITE_TEXT[sites.find((x) => x.id === target)!.kind]} The party goes for it and nothing else, and comes home once it is dealt with. If they fail, it stays on the Map for another try.`
+              : 'A place is a trip of its own: the party goes there, does what the place asks, and comes home.')) : null,
           captainLine(),
           unlocked > 1 ? h('div.col', { style: { gap: '6px' } }, h('b', 'Who goes'),
             seg<string>(whoOptions, who.length > 1 ? 'all' : String(who[0]), (v) => (who = v === 'all' ? Array.from({ length: unlocked }, (_, p) => p) : [Number(v)])),
@@ -568,6 +647,7 @@ export function mapScreen(app: App): Screen {
             `${away.map((x) => def(x).name).join(' and ')} ${away.length > 1 ? 'are' : 'is'} out scouting: the party would leave without them, ${party.length} strong. Wait for the scout, or go short-handed.`) : null,
           s.expeditions.length ? h('button.btn.secondary.small', { onclick: () => app.go('expedition') }, s.expeditions.length > 1 ? 'Watch the parties' : 'Watch the party') : null,
         ),
+        known && !selected.siege && s.tutorial.done ? completionPanel() : null,
         known && !selected.siege && isOpen(s, 'scouting') ? scoutPanel(false) : null,
       ),
     );
@@ -588,7 +668,16 @@ export function mapScreen(app: App): Screen {
       node.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
     }
   }, 250);
-  return { el, refresh: () => render(), destroy: () => clearInterval(mover) };
+  return {
+    el,
+    refresh: () => render(),
+    destroy: () => {
+      clearInterval(mover);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    },
+  };
 }
 
 /** A scout: out along the road for the first 30% of the trip, at the area, then back for the last 30%. */
@@ -597,7 +686,7 @@ function scoutProgress(m: { startedAt: number; endsAt: number }, now: number): n
   return t < 0.3 ? t / 0.3 : t > 0.7 ? (1 - t) / 0.3 : 1;
 }
 
-const SITE_LABEL: Record<SiteKind, string> = { camp: 'camp', lair: 'lair', dungeon: 'dungeon', cache: 'cache', shrine: 'shrine' };
+const SITE_LABEL = PLACE_KIND_NAME;
 
 /** What each large battle is like, for the map panel. */
 const SIEGE_TEXT: Record<SiegeKind, string[]> = {

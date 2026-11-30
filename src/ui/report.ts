@@ -12,6 +12,7 @@ import type { ExpeditionReport } from '../core/types';
 import { heroDetail } from './screens/heroes';
 import { h, setChildren } from './dom';
 import { GOAL_INFO } from '../core/sim/encounters';
+import { placeOf } from '../core/places';
 
 export const SIEGE_STAGE = { approach: 'Approach', breach: 'Breach', horde: 'Horde', keep: 'Keep', won: 'Won' } as const;
 
@@ -75,6 +76,10 @@ export function showReport(app: App, id?: number) {
       `A Legendary chest! ${r.legendary.shards} Starshard${r.legendary.shards > 1 ? 's' : ''}${r.legendary.item ? ` and ${ITEM_BY_ID[r.legendary.item].name}, named gear: “${ITEM_BY_ID[r.legendary.item].lore}”` : '.'}`) : null,
     r.site ? h('p', { style: { color: r.site.cleared ? '#2e6a2a' : '#8e2b23', fontWeight: '700' } },
       r.site.cleared ? `${r.site.name[0].toUpperCase() + r.site.name.slice(1)}: dealt with!` : `${r.site.name[0].toUpperCase() + r.site.name.slice(1)} is still there. Another party can try again.`) : null,
+    // Places of the area that came to light on this trip.
+    r.placesFound?.length ? h('p', { style: { color: '#7a5a12', fontWeight: '700' } },
+      `Found on the way: ${r.placesFound.map((id) => placeOf(id)?.name ?? 'a place').join(' and ')}. ${r.placesFound.length > 1 ? 'They are' : 'It is'} on the Map now: a party can go for ${r.placesFound.length > 1 ? 'them' : 'it'}.`) : null,
+    r.hermitMap ? h('p', { style: { color: '#7a5a12', fontWeight: '700' } }, 'The hermit marked another place on the guild\'s map.') : null,
     r.conditions ? h('p', { style: { color: '#5a4630', fontSize: '14px' } },
       `${r.conditions.time === 'night' ? 'Set out by night' : 'Set out by day'} in ${r.conditions.season}.${r.conditions.event ? ` On the road: ${r.conditions.event === 'merchant' ? 'a travelling merchant' : r.conditions.event === 'rivals' ? 'a rival company' : 'a sudden storm'}.` : ''}`) : null,
     r.siege ? h('p', { style: { color: r.siege.won ? '#2e6a2a' : '#8e2b23', fontWeight: '700' } },

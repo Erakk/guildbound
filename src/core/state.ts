@@ -118,6 +118,7 @@ export function newGame(now = Date.now(), opts: { charter?: string; name?: strin
     rev: SAVE_REV,
     scouting: [],
     sites: [],
+    places: {},
     scoutLog: [],
     secrets: { found: [], progress: {} },
     quests: { active: [], nextAt: 0, done: 0, seed: ((now * 7) % 2147483647) >>> 0 || 7, nextId: 1 },
@@ -201,6 +202,7 @@ export function migrate(s: GameState): GameState {
   out.shards = s.shards ?? 0;
   out.scouting = s.scouting ?? [];
   out.sites = s.sites ?? [];
+  out.places = s.places ?? {};
   out.scoutLog = s.scoutLog ?? [];
   out.secrets = s.secrets ?? { found: [], progress: {} };
   // Rev 2: spells moved behind the Mage Tower (level 1 now gives the 2 slots everyone used to have).

@@ -194,6 +194,17 @@ const SKULLS: Record<string, string | undefined> = { dragonmaw: 'dragon', bonewa
 /** How long a razed fortress takes to rebuild. */
 export const FORT_REBUILD_MS = 14 * 24 * 3600 * 1000;
 
+/** The toughest monster that lives in an area, which a lair is home to a huge one of. */
+export function lairBeast(region: RegionDef): string {
+  return [...region.enemyPool].sort((a, b) => (ENEMY_BY_ID[b.id]?.hp ?? 0) - (ENEMY_BY_ID[a.id]?.hp ?? 0))[0].id;
+}
+
+/** "a great Bog Troll" */
+export function lairBossName(region: RegionDef): string {
+  const e = ENEMY_BY_ID[lairBeast(region)];
+  return `a great ${e?.name ?? 'beast'}`;
+}
+
 export function ringOf(q: number, r: number): number {
   return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
 }

@@ -337,6 +337,46 @@ The party turns back later while underground, and climbs back up the stairs on t
 
 **Field stones near town:** in the first ring only the Watchtower ruins give stone, and Town Hall 2 needs 25. Now every trip to a first-ring area whose land gives no stone (Greenhollow, the Old Mill, Brackenwood, Saltshore, Reedwater) brings home 2 + tier stone from tumbled field walls along the road (3 to 4 a trip), so the town keeps growing; hills, ruins and mountains still give far more (12-16 a trip). `FIELD_STONE` and `FIELD_STONE_RING` in `sim/expedition.ts`.
 
+**The whole hexagon selects its area:** selecting an area on the Map did not always register. An explored area's tile is scenery painted over open ground, and only the scenery, the name plate and the badges answered a click: on Greenhollow four clicks in ten landed on nothing, on the Goblin Warrens more than half. (Unscouted tiles, which are painted all over, always worked.)
+
+- The Map now works out which tile the pointer is in from where it is (`hexAt` in `ui/hexgrid.ts`), not from what is painted under it. Every spot of a hexagon counts, and the thin gaps between tiles belong to the nearer one.
+- A press is followed from the screen and the window instead of the map's own element. The map is redrawn whenever the game changes, and a redraw between pressing and letting go used to swallow the click and cut a drag short.
+- A mouse drag still pans the map and selects nothing (6 px of slack for an unsteady click); on touch a tap selects (12 px of slack) and the browser pans as before. The pointer shows a hand, and the tile brightens, over the whole hexagon.
+
+**Places and area completion (phase 5f):** a "site" used to be a random camp or shrine a scout turned up, and a trip to one looked like any other trip. Now every area has places of its own, each found in its own way, each a piece of its own to play, and the Map shows how much of an area is found and done.
+
+- **Every area has four or five places** (`core/data/places.ts`), always the same ones for that area in that world, each of a different kind, with a name and a line of history ("the shrine of Saint Odwin", "the tomb of Ser Edrin the Bold"). A fortress has none.
+- **Each is found in its own way** (`Lead`):
+
+  | Found by | What |
+  | --- | --- |
+  | Any scout searching the area | a camp or a dungeon (Greenhollow: its shrine) |
+  | A scout of one class (not in ring 1) | a cache (Rogue), a lair (Ranger) or a camp (Beastmaster) |
+  | A party sent with the right focus | a lair (Hunt), a cache (Treasure) or a hermit (Gather) |
+  | A party out by night | a tomb |
+  | Taking the area's heart | a shrine or a dungeon behind it (areas without a heart: one more for a scout) |
+
+  - A search by a scout finds one place (sometimes two) as long as there is one that scout can find; the Map says when what is left needs another class, or a party.
+  - A party comes across its place partway along the trail; it goes on the Map when the report is collected. A dead adventurer's note and a hermit's stories each mark one more place, however it is usually found.
+- **A trip that goes for a place is about that place** (`setupSite`, `siteStep` in `sim/expedition.ts`). The chronicle says what it is and what it was when it comes in sight, the Watch screen shows it under the trip's name, and the party goes home once it is dealt with.
+
+  | Place | How it plays |
+  | --- | --- |
+  | Camp | Two war bands; the toughest of the second is the War Chief. Then the hoard, and the camp burns. |
+  | Lair | A great beast of the area (six times the health) with two guards, and its hoard |
+  | Dungeon | Down the stairs: five rooms, a Warden, a vault |
+  | Cache | Nobody is there. The party digs (a Rogue finds the spot at once), and the owners come back as the lid comes clear. |
+  | Shrine | A choice at the altar: hold the vigil (three braziers lit one by one, a fight for each, fewer foes with a Cleric or Paladin; then the full blessing and a Grimoire piece), or leave an offering (a small blessing, no fight) |
+  | Tomb | The Shade of whoever lies there, and two of the old household, wait at the door and stir when the living come in sight. Beaten, the shade bows: +15% experience |
+  | Hermit | No fight. Sit and listen (+15% experience, and another place marked on the Map) or trade for remedies (the party healed, herbs for the guild) |
+
+  - The Guildmaster chooses at a shrine or a hermit once the party stands there (12 seconds; then the Captain decides by their nature). "Leave it" sends the party home and keeps the place on the Map.
+  - A place dealt with is done for good, so its hoard is paid once. (Sites used to be found again and again.)
+- **Completion** (`areaCompletion` in `core/places.ts`): the area secured, its story told, its heart taken, and every place found and dealt with (a place counts twice). The Map shows the per cent under each area's name and in its panel, with the list: what is done, and for each place not yet found a rumour that says how it comes to light.
+  - At 100% the guild "knows every corner" of the area: +10% gold on every trip there.
+- **Old saves:** a site found before this becomes the area's place of the same kind, with its name and history; one the area has no place for is dropped.
+- Measured with five heroes at the area's recommended power, 10 trips each in five areas: caches, tombs, shrines (vigil) and hermits 9-10 in 10; lairs 8-10; camps 5-10, as before the War Chief (the two full bands are what makes a camp hard).
+
 **Fewer packs from trips:** a trip brought pack pieces home nearly every time, and with the heart's hoard, the lost treasure and the vault added, a new pack came about every other run. What is in a pack is untouched; there are simply fewer of them.
 
 - Measured first, with the starting five and no clicks, 40 trips an area: 0.42 packs a trip on average across nine areas (0.48 to 0.63 in the tier-2 areas next to town), and pieces in the report on three trips in four or more.
@@ -526,7 +566,7 @@ The party turns back later while underground, and climbs back up the stairs on t
   - A scout who is spotted comes back wounded. In a skull area there's a 35% chance they don't come back.
   - Areas that need a tribe ability need a scout of that tribe: only a Fenfolk scout can swim out to a sea area.
   - While scouting, a hero is away: their party can't leave until they're back.
-- **Searching known land finds sites.** A scout searching a mapped area finds one site, sometimes two (up to 3 per area, one of each kind):
+- **Searching known land finds sites.** A scout searching a mapped area finds one of its places, sometimes two. (Since phase 5f every area has places of its own, found in different ways and each played its own way: see "Places and area completion" above. The table below is how sites were at first.)
 
   | Site | What's there |
   | --- | --- |
@@ -536,7 +576,6 @@ The party turns back later while underground, and climbs back up the stairs on t
   | Cache | Loot under a light guard |
   | Shrine | Heals the party, steadies their blows and leaves a Grimoire piece |
 
-  - Rangers find more lairs, Rogues more caches and dungeons, and bards and mages more shrines.
   - On the Map, choose "Go for" a site. Sites sit partway along the trail, and a site trip gets 20% more time.
   - A site that's dealt with is gone; one that isn't stays for another try.
   - Hoards pay gold, pack pieces (Champion pieces from tier 5) and sometimes an item (otherwise a heap of materials).

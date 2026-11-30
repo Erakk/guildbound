@@ -7,7 +7,8 @@ import { spriteSvg } from '../art/sprites';
 import { PACKS } from '../core/data/packs';
 import { SPELL_BY_ID } from '../core/data/spells';
 import { Rng } from '../core/rng';
-import type { Chest, Find, Sim, SimEvent, SimHazard, SimLandmark, Unit } from '../core/sim/expedition';
+import type { Chest, Find, Sim, SimEvent, SimHazard, SimLandmark, SimSite, Unit } from '../core/sim/expedition';
+import { PLACE_TEXT } from '../core/data/places';
 import { pointAt, STORY_PLATE } from '../core/sim/expedition';
 import { ROOM_ORDER, ROOM_W, type Delve } from '../core/sim/delve';
 import { ENCOUNTER_PLATE, SET_INFO, SET_REACH, type Encounter, type SetKind } from '../core/sim/encounters';
@@ -100,6 +101,9 @@ export class ExpeditionView {
   private fxLayer = new Container();
   private units = new Map<number, UnitView>();
   private chestGfx = new Map<number, Graphics>();
+  /** The place a party came for: the part of its picture that changes as it plays out, and what was last drawn. */
+  private placeGfx: Graphics | null = null;
+  private placeKey = '';
   private findGfx = new Map<number, Graphics>();
   private findPlates = new Map<number, Container>();
   private discGfx = new Map<number, Container>();
@@ -260,6 +264,9 @@ export class ExpeditionView {
     if (sim.relic) this.relicView(sim.relic);
     if (sim.heart) this.heartView(sim);
     if (sim.deep) this.deepView(sim);
+    this.placeGfx = null;
+    this.placeKey = '';
+    if (sim.site) this.placeView(sim);
     // The Lost Caravan: a rich wreck by the road.
     for (const c of sim.chests) {
       if (!c.lead) continue;
@@ -447,13 +454,39 @@ export class ExpeditionView {
     plate.position.set(d.door.lever.x, d.door.lever.y - 70);
     this.fxLayer.addChild(plate);
     this.hover([{ x: d.door.lever.x, y: d.door.lever.y - 12 }], 60, () => plate);
-    const mouth = makePlate('The way down', 'A dungeon: five rooms, a Warden, and a vault');
+    const mouth = makePlate(this.builtFor?.site?.kind === 'dungeon' ? cap(this.builtFor.site.name) : 'The way down', 'A dungeon: five rooms, a Warden, and a vault');
     mouth.position.set(e.x, e.y - 140);
     this.fxLayer.addChild(mouth);
     this.hover([{ x: e.x, y: e.y - 40 }], 90, () => mouth);
   }
 
-  /** Shrine of the Old Gods: standing stones round an altar, glowing. */
+  /**
+   * The place a party came for: its picture beside the trail, its name on a ribbon that is always in sight,
+   * and a plate saying what kind of place it is. (A dungeon is drawn by delveView: its mouth carries the name.)
+   */
+  private placeView(sim: Sim) {
+    const s = sim.site!;
+    const at = placeSpot(sim, s);
+    if (s.kind !== 'dungeon') {
+      const art = new Graphics();
+      art.position.set(at.x, at.y);
+      drawPlace(art, s.kind);
+      this.ground.addChild(art);
+      const detail = new Graphics();
+      detail.position.set(at.x, at.y);
+      this.ground.addChild(detail);
+      this.placeGfx = detail;
+    }
+    const ribbon = makeRibbon(cap(s.name));
+    ribbon.position.set(at.x, at.y - (s.kind === 'dungeon' ? 178 : 96));
+    this.ground.addChild(ribbon);
+    if (s.kind === 'dungeon') return;
+    const plate = makePlate(cap(s.name), PLACE_TEXT[s.kind]);
+    plate.position.set(at.x, at.y - 136);
+    this.fxLayer.addChild(plate);
+    this.hover([{ x: at.x, y: at.y - 20 }], 90, () => plate);
+  }
+
   /** The area's heart at the end of the trail, and before it the door where the Captain decides. */
   private heartView(sim: Sim) {
     const hh = sim.heart!;
@@ -873,12 +906,21 @@ export class ExpeditionView {
     for (const c of sim.chests) {
       const g = this.chestGfx.get(c.id) ?? this.chestView(c);
       if (g.scale.x > 1) g.scale.set(Math.max(1, g.scale.x - dt * 1.5));
-      // A mimic up and fighting is drawn as the monster, not the chest.
-      g.visible = !c.mimicLive;
+      // A mimic up and fighting is drawn as the monster, not the chest. A cache's chest is under the ground until it is dug up.
+      g.visible = !c.mimicLive && !(sim.site?.kind === 'cache' && c.id === sim.site.chest && !sim.site.dug);
       if (c.taken && !g.label) {
         g.label = 'open';
         g.clear();
         drawChest(g, true, c.kind);
+      }
+    }
+    // The place the party came for: braziers catching, a hole being dug, a camp burning.
+    if (this.placeGfx && sim.site) {
+      const st = sim.site;
+      const key = `${st.lit ?? 0}|${st.choice ?? ''}|${st.digUntil !== undefined}|${!!st.dug}|${!!st.done}`;
+      if (key !== this.placeKey) {
+        this.placeKey = key;
+        drawPlaceDetail(this.placeGfx, st);
       }
     }
     // Landmarks: once passed, the plate says what the party got out of it.
@@ -1866,6 +1908,144 @@ function drawMarker(g: Graphics, kind: SetKind, lit: boolean) {
 }
 
 /** A small parchment plate with a title and a line of what it does, for things on the trail. */
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+
+/** Where a place's picture stands: a cache where its chest lies buried, the rest a little way off the trail. */
+function placeSpot(sim: Sim, s: SimSite): { x: number; y: number } {
+  if (s.kind === 'dungeon') return { x: s.x, y: s.y };
+  const c = s.kind === 'cache' ? sim.chests[s.chest] : undefined;
+  return c ? { x: c.x, y: c.y } : { x: s.x - 50, y: s.y - 190 };
+}
+
+/** The picture of a place a party came for: the part that stays as it is (see drawPlaceDetail for the rest). */
+function drawPlace(g: Graphics, kind: SimSite['kind']) {
+  switch (kind) {
+    case 'camp':
+      // A palisade behind the tents.
+      for (let x = -92; x <= 92; x += 14) g.poly([x - 5, -22, x, -34, x + 5, -22, x + 5, -6, x - 5, -6]).fill(0x7a5a38).stroke({ width: 1.5, color: 0x3a2414 });
+      drawSite(g, 'camp');
+      break;
+    case 'lair':
+      drawSite(g, 'den');
+      break;
+    case 'shrine':
+      g.ellipse(0, 20, 96, 22).fill({ color: 0x000000, alpha: 0.15 });
+      g.circle(0, -30, 54).fill({ color: 0xfff3c4, alpha: 0.12 });
+      // Two steps, the old stone with its sun, and ivy over all of it.
+      g.rect(-50, 6, 100, 12).fill(0x9c9178).stroke({ width: 2, color: 0x4e4232 });
+      g.rect(-36, -4, 72, 10).fill(0xb4a988).stroke({ width: 2, color: 0x4e4232 });
+      g.roundRect(-17, -70, 34, 66, 13).fill(0xc9be9e).stroke({ width: 2.5, color: 0x4e4232 });
+      g.circle(0, -46, 8).fill(0xffe49a).stroke({ width: 1.5, color: 0x8a6a20 });
+      for (let i = 0; i < 8; i++) g.moveTo(Math.cos((i * Math.PI) / 4) * 11, -46 + Math.sin((i * Math.PI) / 4) * 11).lineTo(Math.cos((i * Math.PI) / 4) * 15, -46 + Math.sin((i * Math.PI) / 4) * 15).stroke({ width: 1.5, color: 0x8a6a20 });
+      g.moveTo(-17, -34).quadraticCurveTo(-32, -22, -24, -4).stroke({ width: 3, color: 0x4f7a3a });
+      g.moveTo(17, -56).quadraticCurveTo(30, -38, 20, -14).stroke({ width: 3, color: 0x4f7a3a });
+      for (const [x, y] of [[-26, -18], [-22, -28], [24, -36], [22, -22], [-28, -8]]) g.circle(x, y, 3.2).fill(0x5e8a44);
+      break;
+    case 'tomb':
+      g.ellipse(0, 20, 92, 22).fill({ color: 0x000000, alpha: 0.18 });
+      // A stone house for the dead: pillars, a pitched roof, a dark door, and the old headstones round it.
+      g.rect(-46, -32, 92, 50).fill(0x9a9588).stroke({ width: 2.5, color: 0x3e3a34 });
+      g.poly([-56, -32, 0, -66, 56, -32]).fill(0x8a8578).stroke({ width: 2.5, color: 0x3e3a34 });
+      for (const x of [-36, 36]) g.rect(x - 5, -30, 10, 48).fill(0xb4ad9c).stroke({ width: 1.5, color: 0x3e3a34 });
+      g.roundRect(-14, -20, 28, 38, 12).fill(0x16120e).stroke({ width: 2, color: 0x3e3a34 });
+      g.rect(-2, -56, 4, 16).fill(0x3e3a34);
+      g.rect(-8, -51, 16, 4).fill(0x3e3a34);
+      g.roundRect(-84, -8, 16, 26, 6).fill(0xa8a294).stroke({ width: 2, color: 0x3e3a34 });
+      g.roundRect(70, -4, 14, 22, 6).fill(0xa8a294).stroke({ width: 2, color: 0x3e3a34 });
+      g.moveTo(-80, 0).lineTo(-72, 0).moveTo(-80, 6).lineTo(-72, 6).stroke({ width: 1.5, color: 0x5e5a50 });
+      break;
+    case 'hermit':
+      g.ellipse(0, 20, 92, 22).fill({ color: 0x000000, alpha: 0.15 });
+      // A hut: a stone chimney with smoke, a thatched roof, a lit window; a woodpile and herbs hung to dry.
+      g.rect(20, -66, 12, 30).fill(0x8a8578).stroke({ width: 2, color: 0x3e3a34 });
+      for (const [x, y, r] of [[27, -78, 6], [33, -92, 8], [28, -108, 10]]) g.circle(x, y, r).fill({ color: 0xe8e0d0, alpha: 0.55 });
+      g.roundRect(-38, -22, 76, 40, 6).fill(0xb89a6a).stroke({ width: 2.5, color: 0x4a3020 });
+      g.poly([-50, -20, 0, -62, 50, -20]).fill(0xc8a85a).stroke({ width: 2.5, color: 0x5a4020 });
+      for (const x of [-26, -10, 8, 24]) g.moveTo(x * 0.5, -50 + Math.abs(x) * 0.5).lineTo(x, -22).stroke({ width: 1.5, color: 0x9a7a3a });
+      g.roundRect(-10, -8, 20, 26, 4).fill(0x4a3020).stroke({ width: 2, color: 0x2a1a10 });
+      g.rect(18, -12, 13, 11).fill(0xffd27a).stroke({ width: 2, color: 0x4a3020 });
+      for (const [x, y] of [[-66, 12], [-55, 12], [-60, 3]]) g.circle(x, y, 5.5).fill(0x8a5a34).stroke({ width: 1.5, color: 0x3a2414 });
+      g.moveTo(56, 18).lineTo(56, -12).moveTo(80, 18).lineTo(80, -12).moveTo(53, -12).lineTo(83, -12).stroke({ width: 2.5, color: 0x5a3a22 });
+      for (const x of [61, 68, 75]) g.moveTo(x, -12).lineTo(x, 2).stroke({ width: 2.5, color: 0x5e8a44 });
+      break;
+    case 'cache':
+      // A dead tree marks the spot. (The ground itself changes: see drawPlaceDetail.)
+      g.ellipse(-64, 16, 20, 6).fill({ color: 0x000000, alpha: 0.18 });
+      g.moveTo(-64, 16).lineTo(-60, -58).stroke({ width: 7, color: 0x5a4632 });
+      g.moveTo(-61, -30).lineTo(-84, -54).stroke({ width: 4, color: 0x5a4632 });
+      g.moveTo(-60, -44).lineTo(-40, -68).stroke({ width: 4, color: 0x5a4632 });
+      g.moveTo(-60, -58).lineTo(-66, -78).stroke({ width: 3, color: 0x5a4632 });
+      break;
+    default:
+      break;
+  }
+}
+
+/** What changes at a place as the party deals with it. */
+function drawPlaceDetail(g: Graphics, s: SimSite) {
+  g.clear();
+  const flame = (x: number, y: number, k = 1) => {
+    g.circle(x, y - 10 * k, 20 * k).fill({ color: 0xffb23a, alpha: 0.22 });
+    g.poly([x - 8 * k, y, x - 3 * k, y - 12 * k, x, y - 24 * k, x + 4 * k, y - 11 * k, x + 8 * k, y]).fill(0xff9a3c).stroke({ width: 1.5, color: 0x8a3a10 });
+    g.poly([x - 3.5 * k, y, x, y - 13 * k, x + 3.5 * k, y]).fill(0xffe29a);
+  };
+  switch (s.kind) {
+    case 'shrine': {
+      // Three braziers before the stone; the vigil lights them one by one.
+      const lit = s.lit ?? 0;
+      [[-74, 14], [74, 14], [0, 40]].forEach(([x, y], i) => {
+        g.moveTo(x - 7, y + 10).lineTo(x - 3, y).moveTo(x + 7, y + 10).lineTo(x + 3, y).stroke({ width: 2.5, color: 0x3a3a40 });
+        g.poly([x - 12, y - 10, x + 12, y - 10, x + 7, y, x - 7, y]).fill(0x5a5a64).stroke({ width: 2, color: 0x24242a });
+        if (i < lit) flame(x, y - 10);
+      });
+      if (s.choice === 'offering') for (const [x, y] of [[-6, 2], [2, 3], [-1, -2]]) g.circle(x, y, 3).fill(0xe2b84a).stroke({ width: 1, color: 0x8a6a20 });
+      if (s.done && s.choice === 'vigil') g.circle(0, -40, 70).fill({ color: 0xfff3c4, alpha: 0.3 });
+      break;
+    }
+    case 'cache':
+      if (s.digUntil === undefined) {
+        // Untouched: fresh earth, and the mark the map showed.
+        g.ellipse(0, 6, 36, 12).fill(0x8a6a44).stroke({ width: 2, color: 0x4a3020 });
+        g.moveTo(-10, 0).lineTo(10, 12).moveTo(10, 0).lineTo(-10, 12).stroke({ width: 3.5, color: 0x8e2b23 });
+      } else {
+        // The hole, the earth thrown out of it, and (until the lid is clear) the spades.
+        g.ellipse(-46, 12, 22, 9).fill(0x8a6a44).stroke({ width: 2, color: 0x4a3020 });
+        g.ellipse(48, 14, 20, 8).fill(0x8a6a44).stroke({ width: 2, color: 0x4a3020 });
+        g.ellipse(0, 10, 34, 12).fill(0x2a1a10).stroke({ width: 2, color: 0x4a3020 });
+        if (!s.dug) {
+          g.moveTo(-44, 6).lineTo(-36, -30).stroke({ width: 3, color: 0x7a5232 });
+          g.poly([-50, 4, -40, 2, -42, 14, -48, 14]).fill(0x9aa1a8).stroke({ width: 1.5, color: 0x3a3a40 });
+        }
+      }
+      break;
+    case 'camp':
+      // Dealt with: the tents burn.
+      if (s.done) {
+        flame(-44, -4, 1.3);
+        flame(34, -12, 1.3);
+        for (const [x, y, r] of [[-40, -50, 10], [-30, -70, 13], [40, -58, 10], [50, -78, 13]]) g.circle(x, y, r).fill({ color: 0x3a3430, alpha: 0.4 });
+      }
+      break;
+    case 'tomb':
+      // The guard has gone: a quiet light in the door.
+      if (s.done) g.roundRect(-12, -18, 24, 34, 10).fill({ color: 0xffe49a, alpha: 0.45 });
+      break;
+    default:
+      break;
+  }
+}
+
+/** A name on a dark ribbon: always in sight, unlike a plate. */
+function makeRibbon(text: string): Container {
+  const c = new Container();
+  const t = new Text({ text, style: { fontFamily: 'Cinzel', fontWeight: '700', fontSize: 14, fill: '#f6e9c9' } });
+  const w = t.width + 24;
+  const bg = new Graphics().roundRect(-w / 2, -12, w, 24, 12).fill({ color: 0x2a1e14, alpha: 0.88 }).stroke({ width: 1.5, color: 0xc9a24a });
+  t.anchor.set(0.5);
+  c.addChild(bg, t);
+  return c;
+}
+
 function makePlate(title: string, text: string): Container {
   const c = new Container();
   const t1 = new Text({ text: title, style: { fontFamily: 'Cinzel', fontWeight: '700', fontSize: 15, fill: '#2b1f14' } });

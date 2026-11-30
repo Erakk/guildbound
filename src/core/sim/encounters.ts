@@ -1057,7 +1057,9 @@ export function roadAhead(sim: Sim, max = 6): RoadNode[] {
     else if (e.kind === 'escort') nodes.push({ key: `enc:${e.id}`, at: e.at, icon: '⚐', title: 'A merchant\'s wagon' });
     else if (e.kind === 'nest') nodes.push({ key: `enc:${e.id}`, at: e.at - 250, icon: '✸', title: 'A nest by the trail' });
   }
-  for (const f of sim.finds) if (f.disc && f.disc !== 'nightcamp' && f.at !== undefined) nodes.push({ key: `disc:${f.id}`, at: f.at - 40, icon: '✧', title: DISCOVERY_BY_ID[f.disc]?.name ?? 'A discovery' });
+  for (const f of sim.finds) if (f.disc && f.disc !== 'nightcamp' && !f.disc.startsWith('site_') && f.at !== undefined) nodes.push({ key: `disc:${f.id}`, at: f.at - 40, icon: '✧', title: DISCOVERY_BY_ID[f.disc]?.name ?? 'A discovery' });
+  // The place the party came for (a dungeon has its own rows, below).
+  if (sim.site && !sim.site.done && sim.site.kind !== 'dungeon') nodes.push({ key: 'place', at: sim.site.at, icon: '⚑', title: `${sim.site.name[0].toUpperCase()}${sim.site.name.slice(1)}: what the party came for` });
   for (const lm of sim.landmarks) nodes.push({ key: `lm:${lm.id}`, at: lm.at, icon: '⌂', title: LANDMARK_BY_ID[lm.key]?.name ?? 'A landmark' });
   for (const hz of sim.hazards) nodes.push({ key: `hz:${hz.from}`, at: hz.from, icon: '⚠', title: HAZARDS[hz.kind].name });
   for (const b of sim.ropeBridges) nodes.push({ key: `rope:${b.from}`, at: b.from, icon: '≍', title: 'Rope bridge' });

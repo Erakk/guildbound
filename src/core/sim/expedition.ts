@@ -20,10 +20,10 @@ import { captainStyle, type CaptainMods } from '../data/captains';
 import { DISCOVERY_BY_ID, discoveriesFor, discoveryWeight, LEANS, type DiscoveryDef } from '../data/discoveries';
 import { AREA_LANDMARKS, BIOME_LANDMARKS, HAZARDS, hazardFor, LANDMARK_BY_ID, type HazardKind, type LandmarkDef, type LandmarkEffect } from '../data/landmarks';
 import { heartOf, heartTitle, type HeartArt } from '../data/hearts';
-import { lairBeast } from '../scouting';
+
 import { DEEP_RING } from '../data/frontier';
 import { SPELL_BY_ID, spellPower } from '../data/spells';
-import { ENEMY_BY_ID, REGION_BY_ID, tierScale } from '../data/world';
+import { ENEMY_BY_ID, lairBeast, REGION_BY_ID, tierScale } from '../data/world';
 import { MARK_MULT, NEAR_RANGE, SIGNATURES, TIDE_BIOMES, TRAITS, TRAIT_DOT_SEC, TRAIT_HOT_SEC, type SignatureDef, type TraitMods } from '../data/traits';
 import { signatureRank, stats } from '../heroes';
 import { CLASS_EDGE } from '../briefing';
@@ -35,7 +35,7 @@ import { delveStep, delveWalk, pullLever, setupDelve, type Delve } from './delve
 import { CAMP_SEC, campSeat, campStep, relicStep, setupCamp, setupRares, stagStep, type SimCamp, encounterStep, goalFinish, goalStep, setupGoal, type SimGoal, setupStory, storyDone, storyStep, type SimStory, lightMarker, ROPE_SPEED, ropeHere, ropeStep, setupEncounters, setupFindSet, setupRopeBridge, thiefDown, type Encounter, type FindSet, type RopeBridge } from './encounters';
 import { blowKeg, canReach, clampToWall, douse, fireBallista, holdsPosition, navPoint, preferredTarget, setupSiege, siegeReport, siegeStep, useKey, useWater, type SiegeState } from './siege';
 import type { SiteKind } from '../types';
-import type { AreaKind, Biome, EnemyDef, EnemyRole, ExpeditionReport, HeroClass, HeroInstance, ItemDef, LoadoutSpell, Material, Orders, Personality, PlayerInput, RegionDef, Row, Stats, Tribe } from '../types';
+import type { AreaKind, Biome, EnemyDef, EnemyRole, ExpeditionReport, Focus, HeroClass, HeroInstance, ItemDef, LoadoutSpell, Material, Orders, Personality, PlayerInput, RegionDef, Row, Stats, Tribe } from '../types';
 
 export const TPS = 10;
 export const DT = 1 / TPS;
@@ -436,8 +436,14 @@ export interface Sim {
   boons: Partial<Record<Boon, { until: number; mult: number }>>;
   /** What the Captain's style does to this trip. */
   cap: CaptainMods;
-  /** The site the party is going for: its groups, its hoard chest, and whether it's dealt with. */
-  site: { kind: SiteKind; name: string; groups: number[]; chest: number; boss: number } | null;
+  /** The place the party is going for (see setupSite and siteStep). */
+  site: SimSite | null;
+  /** Places of the area this party may come across, travelling as it does (by night, with these orders, by way of the heart). */
+  leads: SimLead[];
+  /** Places it has come across: their ids, for the report. */
+  placesFound: string[];
+  /** A hermit told the party where another place lies. */
+  hermitMap?: boolean;
   nextId: number;
   mana: number;
   spellReadyAt: Record<string, number>;
@@ -514,6 +520,37 @@ export interface Sim {
   mods: TripMods;
 }
 
+/** The place a party came for. */
+export interface SimSite {
+  kind: SiteKind;
+  name: string;
+  /** What it is, or was: told when it comes in sight. */
+  lore: string;
+  /** Its path distance, and where it stands on the map. */
+  at: number;
+  x: number;
+  y: number;
+  /** What must be beaten, the hoard's chest, and the place's great monster (-1: none). */
+  groups: number[];
+  chest: number;
+  boss: number;
+  /** It has come in sight (the arrival is told); it is dealt with (the ending is told). */
+  seen?: boolean;
+  done?: boolean;
+  /** A shrine or a hermit: the choice card (a find), and what was chosen ('vigil', 'offering', 'listen', 'trade', or 'left'). */
+  findId?: number;
+  choice?: 'vigil' | 'offering' | 'listen' | 'trade' | 'left';
+  /** A shrine's vigil: braziers lit so far, and the tick before which the next is not lit. */
+  lit?: number;
+  nextAt?: number;
+  /** A cache: the party digs until this tick, and then it is dug up. */
+  digUntil?: number;
+  dug?: boolean;
+}
+
+/** A place a party may come across on the way (core/places): where on the trail, for the kinds that have a spot. */
+export interface SimLead { id: string; name: string; how: 'night' | 'focus' | 'heart'; focus?: Focus; at?: number; found?: boolean }
+
 export interface SimHero {
   hero: HeroInstance;
   row: Row;
@@ -548,8 +585,12 @@ export interface SimParams {
   /** When the party leaves. */
   time?: TimeOfDay;
   season?: Season;
-  /** A site a scout found here, which the party goes for. */
-  site?: { kind: SiteKind; name: string };
+  /** One of the area's places, which the party goes for. */
+  site?: { kind: SiteKind; name: string; lore?: string };
+  /** Places of the area not yet found that a party could come across (core/places). */
+  leads?: { id: string; name: string; how: 'night' | 'focus' | 'heart'; focus?: Focus }[];
+  /** The guild knows every corner of this area (+10% gold). */
+  mastered?: boolean;
   /** What the guild's charter, specialisations and town jobs give this party (core/mods). */
   mods?: TripMods;
 }
@@ -927,6 +968,7 @@ export function createSim(params: SimParams): Sim {
     enemiesDefeated: 0, findsCollected: 0, chestCards: 0, shards: 0, legendary: null, materials: {}, items: [], chronicle: [], told: {},
     events: [], inputIndex: 0, inCombat: false, lowestHpPct: 100, roadMult: 1, stealth: false, safe: !!params.safe, pauseUntil: 0, holdBonus: 0, landmarks: [], hazards: [],
     time: params.time ?? 'day', season: params.season ?? 'summer', event: { kind: null, at: 0, happened: false }, stormUntil: 0, rescuers: [], feathers: [],
+    leads: [], placesFound: [],
     wards: [], guardian: null, spotter: null, chestGold: 1, bigGold: 1, manaMult: 1, fearless: false, casts: {}, edgeWards: [], mods: params.mods ?? {},
     area: { kind: siege ? 'calm' : params.area ?? 'calm', groups: [], site: null, cleared: false },
   };
@@ -989,6 +1031,7 @@ export function createSim(params: SimParams): Sim {
   }
   sim.goldMult *= sim.cap.gold ?? 1;
   if (params.journal) sim.goldMult *= 1.1;
+  if (params.mastered) sim.goldMult *= 1.1;
   sim.life = siege ? 0 : params.life ?? 0;
   sim.goldMult *= [1, 1.03, 1.06, 1.1][sim.life] ?? 1;
   // Night: the Moonveil are at their best.
@@ -1146,7 +1189,7 @@ export function createSim(params: SimParams): Sim {
     spawnGroup(lair.x + 80, lair.y, [{ id: region.boss, weight: 1 }], 1, 1);
     spawnGroup(lair.x - 30, lair.y + 90, pool, 2, 1);
   }
-  if (params.site && !siege) setupSite(sim, params.site, onTrail, spawnGroup, pool);
+  if (params.site && !siege) setupSite(sim, params.site, onTrail, (f) => Math.min(totalLen - 50, offSpur(f * mainSpan)), spawnGroup, pool);
   // Ignored trouble grows: a bigger camp, a richer one.
   const grown = Math.max(0, (params.areaLevel ?? 1) - 1);
   if (sim.area.kind === 'infested') {
@@ -1329,7 +1372,16 @@ export function createSim(params: SimParams): Sim {
   }
 
   log(sim, `The party set out for ${region.name}${sim.captainId ? `, ${unitById(sim, sim.captainId)!.name} leading (${captainStyle(unitById(sim, sim.captainId)!.defId!).name.toLowerCase()})` : ''}.`);
-  if (sim.site) log(sim, `They are going for ${sim.site.name}, as the scouts reported.`);
+  if (sim.site) log(sim, `They are going for ${sim.site.name}, and for nothing else: once it is dealt with, they come home.`);
+  if (params.mastered && !siege) log(sim, `The guild knows every corner of ${region.name}: nothing here is wasted (+10% gold).`);
+  // Places a party can come across (core/places): by night, with the right orders, or by way of the heart.
+  if (!siege && !sim.safe) {
+    for (const l of params.leads ?? []) {
+      if (l.how === 'night' && sim.time === 'night') sim.leads.push({ ...l, at: Math.min(totalLen - 60, offSpur(0.45 * mainSpan)) });
+      else if (l.how === 'focus' && l.focus === o.focus) sim.leads.push({ ...l, at: Math.min(totalLen - 60, offSpur(0.52 * mainSpan)) });
+      else if (l.how === 'heart' && sim.heart) sim.leads.push({ ...l });
+    }
+  }
   if (sim.heart) log(sim, `The trail runs to ${sim.heart.place}, the heart of ${region.name}, where ${sim.heart.keeper} keeps the best of what there is to take.`);
   if (sim.area.kind === 'infested') log(sim, `${region.name} is infested: a goblin camp sits right across the trail.`);
   if (sim.area.kind === 'corrupted') log(sim, `A fae gloom hangs over ${region.name}. Spirits drift between the trees, and spirits are low.`);
@@ -1481,6 +1533,8 @@ function applyInput(sim: Sim, input: PlayerInput) {
     const f = sim.finds.find((x) => x.id === input.findId);
     if (f?.disc) {
       if (f.decided != null) return;
+      // The choice at the place a party came for is made there, not from the road.
+      if (f.disc.startsWith('site_') && f.reachedAt === undefined) return;
       applyDiscovery(sim, f, input.choice ?? -1, 'guildmaster');
       sim.findsCollected += 1;
       sim.guidance = Math.min(GUIDANCE_CAP, sim.guidance + 5);
@@ -1648,45 +1702,83 @@ export function boon(sim: Sim, k: Boon): number {
   return b && sim.tick < b.until ? b.mult : 1;
 }
 
-// ---- Sites (found by scouts) ----
-
 type Spawn = (gx: number, gy: number, pool: { id: string; weight: number }[], size: number, goldMult?: number) => EnemyGroup;
 
-/** Puts a scouted site near the end of the trail: what guards it, and its hoard. */
-function setupSite(sim: Sim, site: { kind: SiteKind; name: string }, onTrail: (frac: number) => Pt, spawn: Spawn, pool: { id: string; weight: number }[]) {
+// ---- Places: a trip that goes for one ----
+// A party sent for one of the area's places (data/places) is not on an ordinary trip. The place stands
+// partway along the trail; when it comes in sight the chronicle says what it is and what it was; each kind
+// plays its own way; and once it is dealt with the party goes home.
+//
+//   camp:    two war bands and a chief, then the camp's hoard.
+//   lair:    a great beast with two guards, and its hoard behind it.
+//   dungeon: down the stairs, five rooms (see delve.ts).
+//   cache:   a dig. The owners come back as the lid comes clear.
+//   shrine:  a choice at the altar: hold the vigil (three braziers, and what each one draws), or leave an offering.
+//   tomb:    the dead man's guard stands at the door, and tests whoever comes.
+//   hermit:  no fight: a fire, and a choice of what to ask of the hermit.
+
+/** What the party sees when a place comes in sight, and how it ends. */
+const SITE_SCENE: Record<SiteKind, { see: (name: string, night: boolean) => string; done: string }> = {
+  camp: { see: (n) => `${n} came in sight: tents, watch fires, and far too many of both.`, done: 'The camp burned behind them. That was one war band the road would not see again.' },
+  lair: { see: (n) => `${n}. The ground was trampled flat, and not all of the bones were animals'.`, done: 'The great beast was dead, and the country round about could breathe.' },
+  dungeon: { see: (n) => `The way down into ${n.replace(/^The /, 'the ')} lay ahead.`, done: 'The dungeon was emptied, from the stairs to the vault.' },
+  cache: { see: (n) => `${n}: the very spot the map marked. Somebody had been here, and not long ago.`, done: 'The hole was empty and the chest was on the cart. Time to be gone.' },
+  shrine: { see: (n) => `${n} stood where it had always stood, half under ivy, its three braziers cold.`, done: '' },
+  tomb: { see: (n, night) => `${n}, ${night ? 'pale in the moonlight' : 'grey in the daylight'}. Something stood before the door, and it had been waiting.`, done: 'The shade lowered its blade, bowed, and was gone. The dead could rest, and the heroes would tell this one for years.' },
+  hermit: { see: (n) => `Smoke from a chimney where no chimney should be: ${n.replace(/^The /, 'the ')}.`, done: '' },
+};
+
+/** A camp's War Chief: the toughest of its second band, with this much more health and bite. */
+const CHIEF_HP = 1.4;
+const CHIEF_ATK = 1.05;
+/** The braziers of a shrine's vigil. */
+const VIGIL_BRAZIERS = 3;
+
+function setupSite(sim: Sim, site: NonNullable<SimParams['site']>, onTrail: (frac: number) => Pt, distAt: (frac: number) => number, spawn: Spawn, pool: { id: string; weight: number }[]) {
   const region = sim.region;
   const rng = sim.rng;
   const tier = region.tier;
-  const s: NonNullable<Sim['site']> = { kind: site.kind, name: site.name, groups: [], chest: -1, boss: -1 };
-  sim.site = s;
-  const hoard = (at: Pt, gold: number, kind: SiteKind) => {
-    s.chest = sim.chests.length;
-    sim.chests.push({ id: sim.chests.length, x: at.x + 40, y: at.y - 110, gold: Math.round(gold), taken: false, vault: kind });
-  };
   // Partway along, so the party gets there with time to spare; and a little extra time to deal with it.
   const at = onTrail(0.62);
+  const s: SimSite = { kind: site.kind, name: site.name, lore: site.lore ?? '', at: distAt(0.62), x: at.x, y: at.y, groups: [], chest: -1, boss: -1 };
+  sim.site = s;
+  const hoard = (p: Pt, gold: number, kind: SiteKind) => {
+    s.chest = sim.chests.length;
+    sim.chests.push({ id: sim.chests.length, x: p.x + 40, y: p.y - 110, gold: Math.round(gold), taken: false, vault: kind });
+  };
+  // A named monster of the place: the area's toughest, made greater.
+  const great = (of: EnemyGroup | Unit, hp: number, atk: number, name: (base: string) => string) => {
+    const u = 'maxHp' in of ? of : sim.units.find((x) => x.group === of.id)!;
+    u.hp = u.maxHp = u.maxHp * hp;
+    u.atk *= atk;
+    u.xp *= Math.round(hp);
+    u.name = name(u.name);
+    u.boss = true;
+    u.big = true;
+    return u;
+  };
+  /** The choice card of a shrine or a hermit: the party stops beside it until someone decides. */
+  const choice = (disc: string) => {
+    s.findId = sim.finds.length;
+    sim.finds.push({ id: sim.finds.length, x: at.x + 30, y: at.y - 70, gold: 0, expires: Number.MAX_SAFE_INTEGER, taken: false, disc, at: s.at, decided: null });
+  };
   sim.maxTicks = Math.round(sim.maxTicks * 1.2);
   switch (site.kind) {
     case 'camp': {
-      // Two war bands a little apart, then the camp's hoard.
+      // Two war bands a little apart, then the camp's hoard. The toughest of the second band is its chief.
       for (const f of [0.56, 0.64]) {
         const p = onTrail(f);
         s.groups.push(spawn(p.x, p.y, pool, region.groupSize[1], 2).id);
       }
+      const band = sim.units.filter((u) => u.group === s.groups[1]);
+      const chief = band.reduce((a, b) => (b.maxHp > a.maxHp ? b : a));
+      s.boss = great(chief, CHIEF_HP, CHIEF_ATK, (base) => `${base} War Chief`).id;
       hoard(onTrail(0.66), rng.range(30, 45) * tier, 'camp');
       break;
     }
     case 'lair': {
-      const beast = lairBeast(region);
-      const g = spawn(at.x + 60, at.y, [{ id: beast, weight: 1 }], 1, 8);
-      const boss = sim.units.find((u) => u.group === g.id)!;
-      boss.hp = boss.maxHp = boss.maxHp * 6;
-      boss.atk *= 1.6;
-      boss.name = `Great ${boss.name}`;
-      boss.boss = true;
-      boss.big = true;
-      boss.xp *= 6;
-      s.boss = boss.id;
+      const g = spawn(at.x + 60, at.y, [{ id: lairBeast(region), weight: 1 }], 1, 8);
+      s.boss = great(g, 6, 1.6, (base) => `Great ${base}`).id;
       s.groups.push(g.id, spawn(at.x - 30, at.y + 90, pool, 2).id);
       // The hoard lies on the trail just past the beast (off to the side, the party could walk by it).
       hoard(onTrail(0.66), rng.range(45, 60) * tier, 'lair');
@@ -1698,20 +1790,35 @@ function setupSite(sim: Sim, site: { kind: SiteKind; name: string }, onTrail: (f
       s.groups.push(...groups);
       hoard({ x: vault.x - 40, y: vault.y + 110 }, rng.range(50, 65) * tier, 'dungeon');
       sim.maxTicks = Math.round(sim.maxTicks * 1.15);
+      const mouth = sim.delve!.entrance;
+      Object.assign(s, { at: sim.delve!.jumpFrom - 40, x: mouth.x, y: mouth.y });
       break;
     }
-    case 'cache': {
-      s.groups.push(spawn(at.x - 40, at.y + 60, pool, 2).id);
+    case 'cache':
+      // Nobody is here yet. The chest is under the ground until the party has dug for it (see siteStep).
       hoard(at, rng.range(35, 50) * tier, 'cache');
       break;
-    }
     case 'shrine':
-      hoard(at, rng.range(5, 10) * tier, 'shrine');
+      choice('site_shrine');
+      break;
+    case 'tomb': {
+      // The dead man's guard: a shade and two of the old household, waiting at the door.
+      const g = spawn(at.x + 70, at.y, [{ id: 'wraith', weight: 1 }], 1, 5);
+      const who = site.name.replace(/^the (tomb|grave|barrow|cairn) of (the )?/i, '');
+      s.boss = great(g, 2.6, 1.3, () => `The Shade of ${who}`).id;
+      const men = spawn(at.x + 10, at.y + 80, [{ id: 'skeleton', weight: 1 }], 2, 1.5);
+      for (const x of [g, men]) Object.assign(x, { held: true, announced: true, family: 'Undead' });
+      s.groups.push(g.id, men.id);
+      hoard(at, rng.range(35, 50) * tier, 'tomb');
+      break;
+    }
+    case 'hermit':
+      choice('site_hermit');
       break;
   }
 }
 
-/** Has the party dealt with the site it came for? */
+/** Has the party dealt with the place it came for? */
 export function siteCleared(sim: Sim): boolean {
   const s = sim.site;
   if (!s) return false;
@@ -1719,33 +1826,110 @@ export function siteCleared(sim: Sim): boolean {
   switch (s.kind) {
     case 'lair': return s.boss >= 0 && !sim.units.find((u) => u.id === s.boss)?.alive;
     case 'camp':
-    case 'dungeon': return s.groups.every((g) => sim.groups[g]?.cleared);
+    case 'dungeon':
+    case 'tomb': return s.groups.every((g) => sim.groups[g]?.cleared);
+    case 'shrine': return s.choice === 'vigil' ? (s.lit ?? 0) >= VIGIL_BRAZIERS && s.groups.every((g) => sim.groups[g]?.cleared) : s.choice === 'offering';
+    case 'hermit': return s.choice === 'listen' || s.choice === 'trade';
     default: return !!chestTaken;
   }
 }
 
-/** A site's hoard: more gold, an item and pack pieces (a shrine heals and blesses instead). */
-function openVault(sim: Sim, c: Chest) {
-  // Nobody loots a camp or a lair with its guards still standing.
+/** A shrine's blessing: the full one after a vigil, a small one for an offering. */
+function blessShrine(sim: Sim, full: boolean) {
+  const s = sim.site!;
+  const party = liveHeroes(sim);
+  for (const h of party) {
+    const amt = Math.min(h.maxHp - h.hp, h.maxHp * (full ? 0.6 : 0.25));
+    h.hp += amt;
+    if (full) h.atk *= 1.1;
+    if (amt >= 1) sim.events.push({ t: 'heal', x: h.x, y: h.y - 30, amount: Math.round(amt) });
+  }
+  if (full) {
+    sim.guidance = Math.min(GUIDANCE_CAP, sim.guidance + 10);
+    sim.morale = Math.min(100, sim.morale + 10);
+    // (A shrine has always left a Grimoire piece. Now it is the vigil's reward, and each shrine gives it once.)
+    const left = addPieces(sim, 'grimoire', 1, s);
+    log(sim, `The three braziers burned steady, and for the first time in a lifetime ${s.name} was awake. Wounds closed, blows steadied, and on the altar lay ${pieceName(left)}.`);
+    if (party[0]) sim.events.push({ t: 'shout', id: party[0].id, text: 'It\'s awake!' });
+  } else {
+    log(sim, `They left their offering at ${s.name} and went quietly. It was not much, but it was more than the shrine had seen in years.`);
+  }
+}
+
+/** Runs the place a party came for, one tick: the arrival, what is particular to its kind, and the ending. */
+function siteStep(sim: Sim) {
   const s = sim.site;
-  if (s && (c.vault === 'camp' || c.vault === 'lair' || c.vault === 'dungeon') && s.groups.some((g) => !sim.groups[g]?.cleared)) return;
+  if (!s || sim.phase !== 'out') return;
+  const party = liveHeroes(sim);
+  const Name = s.name[0].toUpperCase() + s.name.slice(1);
+  // The arrival: what the party sees, and what the place is. (By the trail's length, or as the crow flies:
+  // a side path not yet walked makes the trail's length ahead longer than the ground is, and the place's
+  // guards must not be met before the place has been told.)
+  const near = (p: Pt, r: number) => Math.hypot(sim.leader.x - p.x, sim.leader.y - p.y) < r;
+  if (!s.seen && !sim.delve?.inside && (sim.leaderDist >= s.at - 330 || near(s, 480) || s.groups.some((g) => sim.groups[g].active || near(sim.groups[g], AGGRO + 210)))) {
+    s.seen = true;
+    log(sim, SITE_SCENE[s.kind].see(Name, sim.time === 'night'));
+    if (s.lore) log(sim, s.lore);
+    const awed = party.find((u) => u.personality === 'curious') ?? party[0];
+    if (awed) sim.events.push({ t: 'shout', id: awed.id, text: s.kind === 'hermit' ? 'Someone lives here?' : 'There it is.' });
+    // A tomb's guard stirs once the living are in sight.
+    if (s.kind === 'tomb') for (const g of s.groups) sim.groups[g].held = false;
+  }
+  const here = sim.leaderDist >= s.at - 20;
+  // A cache: dig for it. A Rogue knows where the earth is fresh. Then the owners come back.
+  if (s.kind === 'cache' && here && !s.dug && !sim.inCombat) {
+    if (s.digUntil === undefined) {
+      const rogue = party.find((u) => u.heroClass === 'rogue');
+      s.digUntil = sim.tick + (rogue ? 2 : 6) * TPS;
+      sim.pauseUntil = Math.max(sim.pauseUntil, s.digUntil);
+      log(sim, rogue ? `${rogue.name} found the fresh earth at once, and the spades went in.` : 'Nobody knew quite where to dig. It took a while, and a lot of holes.');
+      if (party[0]) sim.events.push({ t: 'shout', id: (rogue ?? party[0]).id, text: 'Dig here.' });
+    } else if (sim.tick >= s.digUntil) {
+      s.dug = true;
+      const owners = sim.region.enemyPool.filter((e) => ENEMY_BY_ID[e.id]?.family === 'Bandits');
+      const g = spawnLateGroup(sim, s.x + 150, s.y + 60, owners.length ? owners : sim.region.enemyPool, Math.max(2, sim.region.groupSize[0]));
+      s.groups.push(g);
+      activateGroup(sim, g);
+      log(sim, 'They had barely got the lid clear when its owners came out of the trees.');
+    }
+  }
+  // A shrine's vigil: three braziers, one after another, and each draws what haunts the place.
+  // (Nobody walks on while it lasts.)
+  if (s.kind === 'shrine' && s.choice === 'vigil' && !s.done) sim.pauseUntil = Math.max(sim.pauseUntil, sim.tick + 2);
+  if (s.kind === 'shrine' && s.choice === 'vigil' && !s.done && !sim.inCombat) {
+    const fighting = s.groups.some((g) => !sim.groups[g].cleared);
+    const lit = s.lit ?? 0;
+    if (!fighting && lit < VIGIL_BRAZIERS && sim.tick >= (s.nextAt ?? 0)) {
+      s.lit = lit + 1;
+      s.nextAt = sim.tick + 3 * TPS;
+      const rites = party.some((u) => u.heroClass === 'cleric' || u.heroClass === 'paladin');
+      const haunt = sim.region.enemyPool.filter((e) => ['Undead', 'Spirits and fae'].includes(ENEMY_BY_ID[e.id]?.family ?? ''));
+      const g = spawnLateGroup(sim, s.x + 140, s.y + (lit - 1) * 70, haunt.length ? haunt : [{ id: 'wisp', weight: 3 }, { id: 'skeleton', weight: 2 }], Math.max(1, 1 + lit - (rites ? 1 : 0)));
+      s.groups.push(g);
+      activateGroup(sim, g);
+      log(sim, `The ${['first', 'second', 'third'][lit]} brazier caught. ${lit === 0 ? 'Something that had the shrine to itself did not care for the light.' : lit === 1 ? 'More of them came for the second flame.' : 'The last flame drew the worst of them.'}${rites && lit === 0 ? ' The rites were said properly, and fewer came than might have.' : ''}`);
+    }
+  }
+  // Dealt with: say so once.
+  if (!s.done && siteCleared(sim) && !sim.inCombat) {
+    s.done = true;
+    if (s.kind === 'shrine') blessShrine(sim, s.choice === 'vigil');
+    else if (SITE_SCENE[s.kind].done) log(sim, SITE_SCENE[s.kind].done);
+    if (s.kind === 'tomb') sim.xpBonus = (sim.xpBonus ?? 1) * 1.15;
+    if (s.kind !== 'shrine' && s.kind !== 'hermit') sim.morale = Math.min(100, sim.morale + 5);
+  }
+}
+
+/** A site's hoard: more gold, an item and pack pieces. */
+function openVault(sim: Sim, c: Chest) {
+  // Nobody loots a place with its guards still standing, or a cache that is still under the ground.
+  const s = sim.site;
+  if (s && s.groups.some((g) => !sim.groups[g]?.cleared)) return;
+  if (s && c.vault === 'cache' && !s.dug) return;
   c.taken = true;
   sim.gold += c.gold;
   sim.events.push({ t: 'loot', x: c.x, y: c.y, gold: c.gold });
   const tier = sim.region.tier;
-  if (c.vault === 'shrine') {
-    const party = liveHeroes(sim);
-    for (const h of party) {
-      const amt = Math.min(h.maxHp - h.hp, h.maxHp * 0.5);
-      h.hp += amt;
-      h.atk *= 1.1;
-      if (amt >= 1) sim.events.push({ t: 'heal', x: h.x, y: h.y - 30, amount: Math.round(amt) });
-    }
-    sim.guidance = Math.min(GUIDANCE_CAP, sim.guidance + 10);
-    const left = addPieces(sim, 'grimoire', 1, c);
-    log(sim, `The party knelt at ${s?.name ?? 'the shrine'}. Wounds closed, blows steadied, and someone left ${pieceName(left)} on the altar.`);
-    return;
-  }
   const itemTier = Math.max(1, Math.min(3, Math.round(tier * 0.7) + 1));
   const it = sim.rng.chance(HOARD_ITEM) ? sim.rng.pick(LOOT_ITEMS.filter((i) => i.tier === itemTier)) : null;
   if (it) sim.items.push(it.id);
@@ -2703,9 +2887,26 @@ function decideHeart(sim: Sim) {
 }
 
 /** The keeper and the guards are down: the heart is the guild's, for today. */
+/** The party comes across one of the area's places: it goes on the guild's map (the report carries it home). */
+function comeAcross(sim: Sim, l: SimLead) {
+  l.found = true;
+  sim.placesFound.push(l.id);
+  const party = liveHeroes(sim);
+  const who = party.find((u) => u.personality === 'curious') ?? party.find((u) => u.heroClass === 'ranger' || u.heroClass === 'rogue') ?? party[0];
+  const name = who?.name ?? 'Someone';
+  const mark = 'It went on the guild\'s map: a party can go for it another day.';
+  log(sim, l.how === 'night' ? `The dark shows what daylight hides. ${name} saw it from the trail: ${l.name}. ${mark}`
+    : l.how === 'heart' ? `Behind the keeper's seat a way led on, to ${l.name}. ${mark}`
+      : l.focus === 'hunt' ? `Following sign, as ordered, ${name} came on something that was not on any map: ${l.name}. ${mark}`
+        : l.focus === 'treasure' ? `Looking where treasure-hunters look, ${name} found the marks of ${l.name}. ${mark}`
+          : `Gathering well off the trail, ${name} came on ${l.name}. ${mark}`);
+  if (who) sim.events.push({ t: 'shout', id: who.id, text: 'Look at this!' });
+}
+
 function takeHeart(sim: Sim) {
   const h = sim.heart!;
   h.taken = true;
+  for (const l of sim.leads) if (l.how === 'heart' && !l.found) comeAcross(sim, l);
   sim.morale = Math.min(100, sim.morale + 10);
   log(sim, `${heartTitle({ place: h.keeper })} fell. ${h.takenText}`);
   const party = liveHeroes(sim);
@@ -3001,6 +3202,9 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
   if (sim.camp) campStep(sim);
   if (sim.relic && !sim.relic.passed) relicStep(sim);
   if (sim.delve) delveStep(sim, party);
+  if (sim.site) siteStep(sim);
+  // A place by the way: a party travelling as this one does comes across it at its spot on the trail.
+  if (sim.phase === 'out') for (const l of sim.leads) if (!l.found && l.at !== undefined && sim.leaderDist >= l.at) comeAcross(sim, l);
   stagStep(sim);
   const activeEnemies = sim.units.filter((u) => u.side === 'enemy' && u.alive && sim.groups[u.group].active);
   const wasInCombat = sim.inCombat;
@@ -3091,6 +3295,13 @@ export function step(sim: Sim, inputs: PlayerInput[] = []): void {
       }
       // On the way home, don't walk side paths again.
       if (sim.phase === 'home' && prev >= f.spurEnd && sim.leaderDist < f.spurEnd) sim.leaderDist = f.at - (f.spurEnd - sim.leaderDist);
+    }
+    // A party that came for a place goes home once it is dealt with and its hoard is on the cart; or once
+    // it has decided to leave the place as it found it. (A dungeon's own trail ends at the vault.)
+    const st = sim.site;
+    if (sim.phase === 'out' && st && !sim.delve && sim.tick >= sim.pauseUntil && (st.choice === 'left' || (st.done && (st.chest < 0 || sim.chests[st.chest]?.taken)))) {
+      sim.phase = 'home';
+      log(sim, st.choice === 'left' ? `They left ${st.name} as they found it, and turned for home.` : `With ${st.name} dealt with, the party turned for home.`);
     }
     // Three acts: the deep begins partway along, and at the heart's door the Captain decides whether to go in.
     if (sim.phase === 'out' && sim.deep && !sim.deep.entered && sim.leaderDist >= sim.deep.at) enterDeep(sim);
@@ -3320,7 +3531,9 @@ export function buildReport(sim: Sim): ExpeditionReport {
     enemiesDefeated: sim.enemiesDefeated,
     findsCollected: sim.findsCollected,
     note: sim.note || undefined,
-    discoveries: sim.finds.filter((f) => f.disc && f.disc !== 'nightcamp' && f.decided != null).map((f) => f.disc!),
+    discoveries: sim.finds.filter((f) => f.disc && f.disc !== 'nightcamp' && !f.disc.startsWith('site_') && f.decided != null).map((f) => f.disc!),
+    placesFound: sim.placesFound.length ? [...sim.placesFound] : undefined,
+    hermitMap: sim.hermitMap || undefined,
     story: sim.story ? { chapter: sim.story.chapter, done: storyDone(sim) } : undefined,
     goal: sim.goal ? { kind: sim.goal.kind, done: sim.goal.done } : undefined,
     cards: sim.hand.length ? [...sim.hand] : undefined,
@@ -3640,9 +3853,11 @@ function captainDiscovery(sim: Sim, f: Find) {
     if (pick >= 0) break;
   }
   if (leader) {
+    // (At the place a party came for, the choice is made at its altar or its fire, not by the trail.)
+    const where = f.disc!.startsWith('site_') && sim.site ? `At ${sim.site.name},` : `${d.name} by the trail.`;
     log(sim, pick >= 0
-      ? `${d.name} by the trail. ${leader.name} (Captain) decided: ${d.options[pick].label.toLowerCase()}.`
-      : `${d.name} by the trail. ${leader.name} (Captain) walked on by.`);
+      ? `${where} ${leader.name} (Captain) decided: ${d.options[pick].label.toLowerCase()}.`
+      : `${where} ${leader.name} (Captain) walked on by.`);
     sim.events.push({ t: 'shout', id: leader.id, text: pick >= 0 ? d.options[pick].label + '!' : 'Keep moving.' });
   }
   applyDiscovery(sim, f, pick, 'captain');
@@ -3653,6 +3868,8 @@ function captainDiscovery(sim: Sim, f: Find) {
 export const DECIDE_SEC = 6;
 /** On the tutorial's first trip the party waits much longer: its one discovery is the lesson. */
 export const TUTORIAL_DECIDE_SEC = 45;
+/** At the place a party came for the choice is the point of the trip: the party waits a little longer for a word. */
+export const SITE_DECIDE_SEC = 12;
 const LOOK_OFFSET = 26;
 
 /**
@@ -3700,7 +3917,7 @@ function lookAt(sim: Sim, fd: Find, party: Unit[]) {
   if (fd.reachedAt === undefined) {
     if (r && Math.hypot(r.x - (fd.x - LOOK_OFFSET), r.y - (fd.y + 6)) < 22) {
       fd.reachedAt = sim.tick;
-      fd.decideBy = sim.tick + (sim.safe ? TUTORIAL_DECIDE_SEC : DECIDE_SEC) * TPS;
+      fd.decideBy = sim.tick + (sim.safe ? TUTORIAL_DECIDE_SEC : fd.disc?.startsWith('site_') ? SITE_DECIDE_SEC : DECIDE_SEC) * TPS;
       sim.pauseUntil = Math.max(sim.pauseUntil, fd.decideBy);
     }
     return;
@@ -3737,10 +3954,48 @@ function applyDiscovery(sim: Sim, f: Find, choice: number, by: 'guildmaster' | '
   if (choice < 0 || !d.options[choice]) {
     f.outcome = 'Left alone';
     if (by === 'guildmaster') log(sim, `The Guildmaster left the ${d.name.toLowerCase()} alone.`);
+    // (The place a party came for: leaving it is a choice too, and the party goes home.)
+    if (sim.site && f.id === sim.site.findId) sim.site.choice = 'left';
     return;
   }
   const bandits = [{ id: 'bandit', weight: 3 }, { id: 'bandit_xbow', weight: 1 }];
   switch (`${d.id}:${choice}`) {
+    // The place a party came for: a shrine's altar, a hermit's fire (see siteStep).
+    case 'site_shrine:0':
+      sim.site!.choice = 'vigil';
+      say('The party knelt, and somebody struck a light for the first brazier.', 'The vigil');
+      shout('Light them.');
+      break;
+    case 'site_shrine:1': {
+      const cost = Math.min(Math.round(sim.gold), 5 * t);
+      sim.gold -= cost;
+      sim.site!.choice = 'offering';
+      say(`They laid ${cost} gold on the altar and said what words they knew.`, 'An offering');
+      break;
+    }
+    case 'site_hermit:0': {
+      sim.site!.choice = 'listen';
+      sim.xpBonus = (sim.xpBonus ?? 1) * 1.15;
+      sim.morale = Math.min(100, sim.morale + 10);
+      sim.hermitMap = true;
+      say('They sat by the hermit\'s fire until it burned low. He talked; they listened and learned (+15% experience). Before they left he drew something on the guild\'s map with a burnt stick.', 'An evening of stories');
+      shout('Tell us another.');
+      break;
+    }
+    case 'site_hermit:1': {
+      const cost = Math.min(Math.round(sim.gold), 8 * t);
+      sim.gold -= cost;
+      sim.site!.choice = 'trade';
+      for (const h of liveHeroes(sim)) {
+        const amt = h.maxHp - h.hp;
+        h.hp = h.maxHp;
+        if (amt >= 1) sim.events.push({ t: 'heal', x: h.x, y: h.y - 30, amount: Math.round(amt) });
+      }
+      gain(sim, 'herbs', 3 + t);
+      say(`For ${cost} gold the hermit dressed every wound in the party and filled a sack with what grows here.`, 'Remedies');
+      shout('That stings!');
+      break;
+    }
     case 'nightcamp:0': {
       const tended = has(sim, ['cleric', 'bard']);
       healParty(sim, tended ? 0.65 : 0.5);

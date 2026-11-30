@@ -109,7 +109,22 @@ export const NIGHT_CAMP: DiscoveryDef = {
   ],
 };
 
-export const DISCOVERY_BY_ID: Record<string, DiscoveryDef> = Object.fromEntries([...DISCOVERIES, NIGHT_CAMP].map((d) => [d.id, d]));
+/**
+ * The choices at the place a party came for (data/places): a shrine's altar and a hermit's fire. Like the
+ * night camp they are not found by chance, so they are in no deck and no journal.
+ */
+export const SITE_CHOICES: DiscoveryDef[] = [
+  { id: 'site_shrine', name: 'Shrine', text: 'Three cold braziers before the altar. How does the party honour the place?', biomes: [], options: [
+    { label: 'Hold the vigil', text: 'Light the braziers one by one. Each flame draws what haunts the place: three fights, then the shrine wakes: its full blessing, and a Grimoire piece on the altar', lean: ['bold', 'curious', 'kind'], helps: ['cleric', 'paladin'], helpText: 'fewer come when a Cleric or Paladin says the rites' },
+    { label: 'Leave an offering', text: 'A little gold on the altar and a quiet word: a small blessing, and no fight', lean: ['careful', 'greedy'] },
+  ] },
+  { id: 'site_hermit', name: 'Hermit\'s fire', text: 'The hermit puts another log on and waits. What does the party want of them?', biomes: [], options: [
+    { label: 'Sit and listen', text: 'An evening of stories: the heroes learn from it (+15% experience), and the hermit marks another place on the guild\'s map', lean: ['curious', 'kind', 'careful'] },
+    { label: 'Trade for remedies', text: 'Costs a little gold: every wound dressed, and herbs for the guild', lean: ['greedy', 'bold'] },
+  ] },
+];
+
+export const DISCOVERY_BY_ID: Record<string, DiscoveryDef> = Object.fromEntries([...DISCOVERIES, NIGHT_CAMP, ...SITE_CHOICES].map((d) => [d.id, d]));
 
 /** The kind of choice each personality makes, in order of preference. A steady Captain walks on unless it's careful. */
 export const LEANS: Record<Personality, Lean[]> = {
